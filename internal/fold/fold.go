@@ -275,7 +275,7 @@ func fileWritten(a *app.App, s *Session, e *capture.Event) error {
 		metrics.Record(a.Store.Dir(), metrics.ResumeActed, fields)
 	}
 	prov := manifest.Provenance{Tool: s.Tool, Model: s.Model, SessionRef: s.SessionRef, CapturedBy: CapturedBy}
-	_, err := a.RegisterArtifact(s.ManifestID, store.ArtifactInput{Path: path, Producer: prov}, op("capture "+filepath.Base(path)))
+	_, err := a.RegisterArtifact(s.ManifestID, store.ArtifactInput{Path: path, Unconfined: true, Producer: prov}, op("capture "+filepath.Base(path)))
 	return err
 }
 

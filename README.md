@@ -12,6 +12,14 @@
   <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-e8a63c">
 </p>
 
+## What COAL does
+
+You use AI tools to make things, such as a page, a script, or a plan. COAL saves those work sessions for you automatically, on your own computer, while you work. Later you look up something you made, such as a budget page, and you get that work back. When you return to the same project, you see the next step before you start, so you pick up where you left off.
+
+COAL is a developer tool today, and a consumer version is the goal.
+
+The five-minute walkthrough is in [docs/demo.md](docs/demo.md).
+
 I use Claude, ChatGPT, Cursor and Claude Code in the same week. Each one produces things: an HTML page, a script, a plan, a decision. Each one forgets what I was doing when the session ends. Last week I spent twenty minutes scrolling through chats looking for a budget tracker I had built, because the only way to find it was to remember which conversation it was in.
 
 COAL keeps a record of that work outside any one tool. For each thing you were working on it stores:
@@ -24,7 +32,7 @@ It runs on your machine. The record is a folder of JSON files you can read with 
 
 ## Status
 
-Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23 and #25 are fixed, and a tenth, #31, was found on 2026-11-08 after that run and is also fixed. Four Phase 1 gate bugs remain: #21, #24, #27 and #28; one Go test package fails on macOS (#24). #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
+Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23, #24 and #25 are fixed, and a tenth, #31, was found on 2026-11-08 after that run and is also fixed. Three Phase 1 gate bugs remain: #21, #27 and #28, and no Go test package fails on macOS any more. #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 ## Build it
 
@@ -32,7 +40,7 @@ You need Go 1.27 and git. The demo scripts also need `jq`, `curl` and `python3`;
 
 ```
 make build                              # builds .sandbox/bin/coal
-make test                               # one package fails on macOS today (#24)
+make test                               # every package passes on macOS too
 SKIP_BUILD=1 make demo                   # the five definition-of-done steps in a fresh .sandbox/demo-*/
 SKIP_BUILD=1 DEMO_SKIP_UI=1 make demo   # the same, with the built-UI check (5b) recorded as SKIP (#26)
 make check                              # gofmt, vet, the drift tests and the site build; run it before a PR
@@ -69,6 +77,7 @@ coal/
     05-MVP-TASKS.md             Ordered build tasks with acceptance criteria
     06-DECISIONS.md             Architecture decision records
     07-DRIFT.md                 Sources of truth in order, make check, the drift review, changing the vision
+    demo.md                     Five-minute walkthrough: save a session, find it, pick up where you left off
     drift/                      Drift review reports
     poc/                        PLAN, STATUS and DEMO for the implementation
   internal/                     The library: app, capture, daemon, drift, fold, importer, index,

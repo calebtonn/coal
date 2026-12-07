@@ -43,7 +43,7 @@ func TestWritesKeepIndexInStep(t *testing.T) {
 
 	page := filepath.Join(t.TempDir(), "spending.html")
 	must(t, os.WriteFile(page, []byte("<h1>Budget</h1>"), 0o600))
-	_, err = a.RegisterArtifact(m.ID, store.ArtifactInput{Path: page, Title: "Spending page", Producer: manifest.Provenance{Tool: "test"}}, op)
+	_, err = a.RegisterArtifact(m.ID, store.ArtifactInput{Path: page, Unconfined: true, Title: "Spending page", Producer: manifest.Provenance{Tool: "test"}}, op)
 	must(t, err)
 	if rs := find(t, a, "spending"); len(rs) != 1 || rs[0].ArtifactCount != 1 || rs[0].Matched[0] != "artifacts" {
 		t.Fatalf("after register: %+v", rs)

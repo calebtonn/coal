@@ -20,7 +20,7 @@ func TestPurgeRefusesWithAnUnreadableManifest(t *testing.T) {
 	a := openTestApp(t, home)
 	m := manifest.New("Page", manifest.SourceUser, manifest.Provenance{Tool: "test"})
 	must(t, a.Create(m, testOp))
-	art, err := a.RegisterArtifact(m.ID, store.ArtifactInput{Path: page}, testOp)
+	art, err := a.RegisterArtifact(m.ID, store.ArtifactInput{Path: page, Unconfined: true}, testOp)
 	must(t, err)
 	a.Close()
 

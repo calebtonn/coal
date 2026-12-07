@@ -50,7 +50,7 @@ func addCmd() *cobra.Command {
 				return err
 			}
 			for _, p := range artifacts {
-				art, err := a.RegisterArtifact(m.ID, store.ArtifactInput{Path: p, Producer: cliProvenance}, store.Op{Tool: "coal-cli"})
+				art, err := a.RegisterArtifact(m.ID, store.ArtifactInput{Path: p, Unconfined: true, Producer: cliProvenance}, store.Op{Tool: "coal-cli"})
 				if err != nil {
 					return fmt.Errorf("manifest %s created, but registering %s failed: %w", m.ID, p, err)
 				}
