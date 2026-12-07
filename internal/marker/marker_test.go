@@ -25,6 +25,24 @@ func fakeRepo(t *testing.T, dir, origin string) {
 	}
 }
 
+// linkWorktree makes wt a linked worktree of repo the way git does: a
+// .git file in wt, and an admin dir under repo/.git/worktrees that holds
+// commondir and a gitdir file pointing back at wt/.git. It returns the
+// admin dir.
+func linkWorktree(t *testing.T, repo, wt string) string {
+	t.Helper()
+	gd := mkdir(t, repo, ".git", "worktrees", filepath.Base(wt))
+	for name, body := range map[string]string{"commondir": "../..\n", "gitdir": filepath.Join(wt, ".git") + "\n"} {
+		if err := os.WriteFile(filepath.Join(gd, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+gd+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return gd
+}
+
 func mkdir(t *testing.T, parts ...string) string {
 	t.Helper()
 	p := filepath.Join(parts...)
@@ -174,9 +192,7 @@ func TestProjectRootAndRemote(t *testing.T) {
 
 	// A worktree: .git is a file pointing into the main repo.
 	wt := mkdir(t, base, "wt")
-	gd := mkdir(t, repo, ".git", "worktrees", "wt")
-	_ = os.WriteFile(filepath.Join(gd, "commondir"), []byte("../..\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+gd+"\n"), 0o644)
+	linkWorktree(t, repo, wt)
 	if got := OriginRemote(ProjectRoot(wt)); got != "github.com/dave/budget" {
 		t.Errorf("worktree remote = %q", got)
 	}
@@ -385,9 +401,7 @@ func TestWorktreeExclude(t *testing.T) {
 	repo := mkdir(t, base, "main")
 	fakeRepo(t, repo, "")
 	wt := mkdir(t, base, "wt")
-	gd := mkdir(t, repo, ".git", "worktrees", "wt")
-	os.WriteFile(filepath.Join(gd, "commondir"), []byte("../..\n"), 0o644)
-	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+gd+"\n"), 0o644)
+	gd := linkWorktree(t, repo, wt)
 	if err := Write(wt, manifest.NewID()); err != nil {
 		t.Fatal(err)
 	}
@@ -502,5 +516,193 @@ func TestActivate(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(root, ".coal-*")); len(left) != 0 {
 		t.Errorf("temp files left: %v", left)
+	}
+}
+
+// quiet swaps the marker warning for a recorder.
+func quiet(t *testing.T) *[]string {
+	t.Helper()
+	var got []string
+	old := warn
+	warn = func(format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) }
+	t.Cleanup(func() { warn = old })
+	return &got
+}
+
+// inProjectRepo makes proj a project whose .git file names the in-project
+// directory proj/g, which passes the containment check.
+func inProjectRepo(t *testing.T) (proj, gd string) {
+	t.Helper()
+	proj = mkdir(t, sandbox(t), "proj")
+	gd = mkdir(t, proj, "g")
+	if err := os.WriteFile(filepath.Join(proj, ".git"), []byte("gitdir: g\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return proj, gd
+}
+
+// TestExcludeRefusesSymlinks covers the review of #62: an in-project
+// gitdir whose info or info/exclude is a symlink must not make COAL
+// append to the link's target or create a file through a dangling link.
+func TestExcludeRefusesSymlinks(t *testing.T) {
+	victim := func(t *testing.T) string {
+		p := filepath.Join(mkdir(t, sandbox(t), "victim"), "target")
+		if err := os.WriteFile(p, []byte("keep\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cases := map[string]func(t *testing.T, gd, target string){
+		"symlinked exclude file": func(t *testing.T, gd, target string) {
+			mkdir(t, gd, "info")
+			if err := os.Symlink(target, filepath.Join(gd, "info", "exclude")); err != nil {
+				t.Skip(err)
+			}
+		},
+		"symlinked info dir": func(t *testing.T, gd, target string) {
+			dir := mkdir(t, filepath.Dir(target), "linked")
+			if err := os.Symlink(dir, filepath.Join(gd, "info")); err != nil {
+				t.Skip(err)
+			}
+		},
+		"dangling exclude link": func(t *testing.T, gd, target string) {
+			mkdir(t, gd, "info")
+			if err := os.Symlink(target+"-new", filepath.Join(gd, "info", "exclude")); err != nil {
+				t.Skip(err)
+			}
+		},
+		"dangling info link": func(t *testing.T, gd, target string) {
+			if err := os.Symlink(filepath.Join(filepath.Dir(target), "nope"), filepath.Join(gd, "info")); err != nil {
+				t.Skip(err)
+			}
+		},
+	}
+	for name, set := range cases {
+		t.Run(name, func(t *testing.T) {
+			logged := quiet(t)
+			proj, gd := inProjectRepo(t)
+			target := victim(t)
+			set(t, gd, target)
+			if err := Write(proj, manifest.NewID()); err != nil {
+				t.Fatalf("a refused exclude write must not fail the marker write: %v", err)
+			}
+			if _, _, ok := Read(proj); !ok {
+				t.Error("marker was not written")
+			}
+			if b, _ := os.ReadFile(target); string(b) != "keep\n" {
+				t.Errorf("wrote through the symlink: %q", b)
+			}
+			for _, extra := range []string{target + "-new", filepath.Join(filepath.Dir(target), "nope"), filepath.Join(filepath.Dir(target), "linked", "exclude")} {
+				if _, err := os.Lstat(extra); err == nil {
+					t.Errorf("created %s through a symlink", extra)
+				}
+			}
+			if len(*logged) == 0 {
+				t.Error("refusal was not logged")
+			}
+			// Nothing was deleted: the link is still a link.
+			for _, l := range []string{filepath.Join(gd, "info"), filepath.Join(gd, "info", "exclude")} {
+				if fi, err := os.Lstat(l); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+					return
+				}
+			}
+			t.Error("the symlink was removed")
+		})
+	}
+}
+
+func TestExcludeInProjectGitDirStillWorks(t *testing.T) {
+	quiet(t)
+	proj, gd := inProjectRepo(t)
+	if err := Write(proj, manifest.NewID()); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(gd, "info", "exclude")); string(b) != ".coal\n" {
+		t.Errorf("exclude = %q", b)
+	}
+	if fi, err := os.Stat(filepath.Join(gd, "info")); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("info dir: %v %v", fi, err)
+	}
+	// A second write does not duplicate the line.
+	if err := exclude(proj); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(gd, "info", "exclude")); string(b) != ".coal\n" {
+		t.Errorf("exclude after second write = %q", b)
+	}
+}
+
+// TestGitDirBackPointer covers the outside-the-project rules for a
+// gitdir named by a .git file.
+func TestGitDirBackPointer(t *testing.T) {
+	base := sandbox(t)
+	repo := mkdir(t, base, "main")
+	fakeRepo(t, repo, "git@github.com:dave/budget.git")
+
+	// A linked worktree that points back is followed.
+	wt := mkdir(t, base, "wt")
+	linkWorktree(t, repo, wt)
+	logged := quiet(t)
+	if OriginRemote(wt) != "github.com/dave/budget" || len(*logged) != 0 {
+		t.Errorf("real worktree ignored: %v", *logged)
+	}
+
+	// A worktree-looking dir that points back at another project is not.
+	other := mkdir(t, base, "other")
+	gd := mkdir(t, repo, ".git", "worktrees", "other")
+	_ = os.WriteFile(filepath.Join(gd, "commondir"), []byte("../..\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(gd, "gitdir"), []byte(filepath.Join(wt, ".git")+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(other, ".git"), []byte("gitdir: "+gd+"\n"), 0o644)
+	*logged = nil
+	if OriginRemote(other) != "" || len(*logged) == 0 {
+		t.Errorf("worktree dir with the wrong back-pointer was followed: %v", *logged)
+	}
+
+	// A commondir that is not a repository holding this worktree is not.
+	evil := mkdir(t, base, "evil", ".git")
+	wt2 := mkdir(t, base, "wt2")
+	gd2 := linkWorktree(t, repo, wt2)
+	_ = os.WriteFile(filepath.Join(gd2, "commondir"), []byte(evil+"\n"), 0o644)
+	*logged = nil
+	if OriginRemote(wt2) != "" || len(*logged) == 0 {
+		t.Errorf("commondir outside worktrees layout was followed: %v", *logged)
+	}
+
+	// A submodule gitdir is followed through core.worktree.
+	sub := mkdir(t, repo, "subm")
+	sgd := mkdir(t, repo, ".git", "modules", "subm")
+	_ = os.WriteFile(filepath.Join(sgd, "config"), []byte("[core]\n\tworktree = ../../../subm\n[remote \"origin\"]\n\turl = https://example.com/o/sub\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(sub, ".git"), []byte("gitdir: ../.git/modules/subm\n"), 0o644)
+	*logged = nil
+	if got := OriginRemote(sub); got != "example.com/o/sub" || len(*logged) != 0 {
+		t.Errorf("submodule: %q %v", got, *logged)
+	}
+
+	// A separate git dir is followed when it is named like one, and
+	// ignored when it is not and has no back-pointer.
+	named := mkdir(t, base, "store", "proj.git")
+	_ = os.WriteFile(filepath.Join(named, "config"), []byte("[remote \"origin\"]\n\turl = https://example.com/o/named\n"), 0o644)
+	p1 := mkdir(t, base, "p1")
+	_ = os.WriteFile(filepath.Join(p1, ".git"), []byte("gitdir: "+named+"\n"), 0o644)
+	*logged = nil
+	if got := OriginRemote(p1); got != "example.com/o/named" || len(*logged) != 0 {
+		t.Errorf("separate git dir named *.git: %q %v", got, *logged)
+	}
+	plain := mkdir(t, base, "store", "plain")
+	_ = os.WriteFile(filepath.Join(plain, "config"), []byte("[remote \"origin\"]\n\turl = https://example.com/o/plain\n"), 0o644)
+	p2 := mkdir(t, base, "p2")
+	_ = os.WriteFile(filepath.Join(p2, ".git"), []byte("gitdir: "+plain+"\n"), 0o644)
+	*logged = nil
+	if got := OriginRemote(p2); got != "" || len(*logged) == 0 || !strings.Contains((*logged)[0], ".gitignore") {
+		t.Errorf("separate git dir with no back-pointer: %q %v", got, *logged)
+	}
+
+	// A group-writable outside dir is ignored even when it looks right.
+	if err := os.Chmod(named, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	*logged = nil
+	if got := OriginRemote(p1); got != "" || len(*logged) == 0 {
+		t.Errorf("group-writable git dir was followed: %q", got)
 	}
 }

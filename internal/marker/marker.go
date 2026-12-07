@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -94,10 +95,10 @@ var warn = func(format string, args ...any) {
 
 // commonDir returns the git directory holding config and info/ for the
 // repo at root, following a .git file (worktrees, submodules) and its
-// commondir. It is "" when root has no .git, or when the resolved git
-// directory is not allowed for root (#62): it must sit inside the
-// project, or look like a git directory (a .git path or a *.git bare
-// repo) owned by the current user and not world-writable.
+// commondir. It is "" when root has no .git, or when the git directory
+// is not allowed for root (#62, see allowGitDir and allowCommonDir). The
+// path it returns is symlink-resolved, so callers that write under it
+// write to the place that was checked.
 func commonDir(root string) string {
 	dotgit := filepath.Join(root, ".git")
 	fi, err := os.Stat(dotgit)
@@ -121,64 +122,132 @@ func commonDir(root string) string {
 		}
 	}
 	if !allowGitDir(gitdir, root) {
-		warn("ignoring gitdir %s for %s: not a trusted git directory", gitdir, root)
+		warn("ignoring gitdir %s for %s: not a git directory that belongs to this project; add %s to .gitignore if git shows it as untracked", gitdir, root, FileName)
 		return ""
 	}
+	gitdir = resolve(gitdir)
+	common := gitdir
 	if b, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
-		common := strings.TrimSpace(string(b))
-		if !filepath.IsAbs(common) {
-			common = filepath.Join(gitdir, common)
+		c := strings.TrimSpace(string(b))
+		if !filepath.IsAbs(c) {
+			c = filepath.Join(gitdir, c)
 		}
-		gitdir = common
-		if !allowGitDir(gitdir, root) {
-			warn("ignoring gitdir %s for %s: not a trusted git directory", gitdir, root)
+		if !allowCommonDir(c, gitdir, root) {
+			warn("ignoring commondir %s for %s: not the repository this worktree belongs to; add %s to .gitignore if git shows it as untracked", c, root, FileName)
 			return ""
 		}
+		common = resolve(c)
 	}
-	if fi, err := os.Stat(gitdir); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(common); err != nil || !fi.IsDir() {
 		return ""
 	}
-	return gitdir
+	return common
 }
 
-// allowGitDir reports whether dir may be used as the git directory for
-// the repo at root. Symlinks are resolved on both sides. A path inside
-// the project is allowed; a path outside it is allowed only when it
-// looks like a git directory, is owned by the current user, and is not
-// world-writable, which covers worktrees and submodules whose common
-// dir lives in another checkout.
-func allowGitDir(dir, root string) bool {
-	dir = resolve(dir)
-	root = resolve(root)
-	if under(dir, root) {
-		return true
-	}
-	if !looksLikeGitDir(dir) {
-		return false
-	}
+// ownedPrivately reports whether dir is a directory owned by the current
+// user that no one else can write to: no group or world write bit.
+func ownedPrivately(dir string) bool {
 	fi, err := os.Stat(dir)
-	if err != nil || !fi.IsDir() {
-		return false
-	}
-	if fi.Mode().Perm()&0o002 != 0 {
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 != 0 {
 		return false
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && int(st.Uid) == os.Getuid()
 }
 
-// looksLikeGitDir reports whether p is a .git directory, sits under
-// one, or is a bare repo named *.git.
-func looksLikeGitDir(p string) bool {
-	for d := p; ; d = filepath.Dir(d) {
-		base := filepath.Base(d)
-		if base == ".git" || strings.HasSuffix(base, ".git") {
-			return true
-		}
-		if d == filepath.Dir(d) {
-			return false
+// allowGitDir reports whether dir, named by root/.git, may be used as
+// the git directory for the repo at root (#62). Symlinks are resolved on
+// both sides. A path inside the project is allowed. A path outside it
+// must be owned by the current user and not group or world writable,
+// and must also either point back at this project or be named like a
+// git directory:
+//
+//   - a worktree gitdir holds a gitdir file naming this project's .git
+//     file;
+//   - a submodule gitdir (under the superproject's .git/modules) has
+//     core.worktree in its config naming this project;
+//   - otherwise its own name is ".git" or ends in ".git". This keeps
+//     git init --separate-git-dir working when the directory is named
+//     like that. One named anything else has no back-pointer to check
+//     and is ignored.
+func allowGitDir(dir, root string) bool {
+	dir = resolve(dir)
+	root = resolve(root)
+	if under(dir, root) {
+		return true
+	}
+	if !ownedPrivately(dir) {
+		return false
+	}
+	if backPointsAt(dir, root) {
+		return true
+	}
+	base := filepath.Base(dir)
+	return base == ".git" || strings.HasSuffix(base, ".git")
+}
+
+// allowCommonDir reports whether common, named by gitdir/commondir, may
+// be used as the common git directory for the repo at root. A path
+// inside the project is allowed. Otherwise it must be owned by the
+// current user, not group or world writable, and gitdir must sit under
+// its worktrees directory, which is the layout git writes for a linked
+// worktree.
+func allowCommonDir(common, gitdir, root string) bool {
+	common = resolve(common)
+	if under(common, resolve(root)) {
+		return true
+	}
+	return ownedPrivately(common) && under(resolve(gitdir), filepath.Join(common, "worktrees"))
+}
+
+// backPointsAt reports whether the git directory dir names project root:
+// through a gitdir file that points at root/.git (linked worktree) or a
+// core.worktree setting in its config that points at root (submodule).
+func backPointsAt(dir, root string) bool {
+	if b, err := readSmall(filepath.Join(dir, "gitdir")); err == nil {
+		line, _, _ := strings.Cut(string(b), "\n")
+		if p := strings.TrimSpace(line); p != "" {
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(dir, p)
+			}
+			if resolve(p) == filepath.Join(root, ".git") {
+				return true
+			}
 		}
 	}
+	if b, err := readSmall(filepath.Join(dir, "config")); err == nil {
+		in := false
+		sc := bufio.NewScanner(bytes.NewReader(b))
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if strings.HasPrefix(line, "[") {
+				in = strings.EqualFold(strings.Join(strings.Fields(line), " "), "[core]")
+				continue
+			}
+			if k, v, ok := strings.Cut(line, "="); in && ok && strings.EqualFold(strings.TrimSpace(k), "worktree") {
+				w := strings.Trim(strings.TrimSpace(v), `"`)
+				if !filepath.IsAbs(w) {
+					w = filepath.Join(dir, w)
+				}
+				if resolve(w) == root {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// readSmall reads a regular file of at most 64 KiB.
+func readSmall(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > 64<<10 {
+		return nil, fmt.Errorf("%s: not a small regular file", path)
+	}
+	return os.ReadFile(path)
 }
 
 // Unanchored reports whether dir is too broad to anchor an intent: the
@@ -431,18 +500,60 @@ func Write(root, id string) error {
 // exclude appends .coal to the repo's info/exclude unless a line already
 // names it. For a worktree that is the main repo's info/exclude, which
 // git reads for every worktree.
+//
+// It never follows a symlink at info or info/exclude (#62): both are
+// checked with Lstat, the file is opened with O_NOFOLLOW at its resolved
+// path, and the resolved path must stay inside the git directory. When
+// it refuses, it logs why and skips the write: the marker is already
+// written, nothing is deleted, and git may show .coal as untracked.
 func exclude(root string) error {
 	gd := commonDir(root)
 	if gd == "" {
 		return nil
 	}
 	info := filepath.Join(gd, "info")
-	if err := os.MkdirAll(info, 0o700); err != nil {
+	fi, err := os.Lstat(info)
+	if errors.Is(err, os.ErrNotExist) {
+		if err = os.Mkdir(info, 0o700); err == nil || errors.Is(err, os.ErrExist) {
+			fi, err = os.Lstat(info)
+		}
+	}
+	if err != nil {
 		return err
 	}
+	if !fi.IsDir() {
+		warn("not adding %s to %s: it is a symlink or not a directory; add %s to .gitignore instead", FileName, info, FileName)
+		return nil
+	}
 	path := filepath.Join(info, "exclude")
-	b, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		warn("not adding %s to %s: it is a symlink or not a regular file; add %s to .gitignore instead", FileName, path, FileName)
+		return nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Write to the resolved path, which must still be inside the git
+	// directory, so a link swapped in after the checks above is caught.
+	real := resolve(path)
+	if !under(real, gd) {
+		warn("not adding %s to %s: it resolves outside the git directory %s; add %s to .gitignore instead", FileName, path, gd, FileName)
+		return nil
+	}
+	f, err := os.OpenFile(real, os.O_CREATE|os.O_APPEND|os.O_RDWR|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			warn("not adding %s to %s: it is a symlink; add %s to .gitignore instead", FileName, real, FileName)
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		warn("not adding %s to %s: not a regular file; add %s to .gitignore instead", FileName, real, FileName)
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
 		return err
 	}
 	for _, l := range strings.Split(string(b), "\n") {
@@ -453,10 +564,6 @@ func exclude(root string) error {
 	add := FileName + "\n"
 	if len(b) > 0 && b[len(b)-1] != '\n' {
 		add = "\n" + add
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
 	}
 	_, err = f.WriteString(add)
 	if cerr := f.Close(); err == nil {

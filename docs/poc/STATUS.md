@@ -85,7 +85,7 @@ Try it: `make demo`, or follow `docs/poc/DEMO.md`. The one thing not run at that
 
 ## Next
 
-- Fix the seven open bugs, one issue and one PR to `main` each: #21 and #23 to #28 (#22 and #31 are fixed).
+- Fix the six open gate bugs, one issue and one PR to `main` each: #21, #23, #24, #25, #27 and #28 (#22 and #31 are fixed; #26 is not a gate bug, ADR-020).
 - Then the Phase 1 gate week (T14 in `docs/05-MVP-TASKS.md`), which has not started.
 - Still open from the proof of concept: a Cursor or Codex adapter, and import from chat apps. The opt-in model summarizer landed in M11 as `config.summarizer`. The `CLAUDE.md` purge line (`a1a7969`) is on `main`.
 
