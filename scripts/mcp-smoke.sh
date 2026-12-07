@@ -13,8 +13,8 @@ in_sandbox_or_die COAL_HOME "$COAL_HOME"
 bin=.sandbox/bin/coal
 [ -x "$bin" ] || { echo "missing $bin; run make build" >&2; exit 1; }
 
-coproc MCP { timeout 10 "$bin" mcp; }
-cat >&"${MCP[1]}" <<'JSON'
+mcp_start /dev/null 10 "$bin" mcp
+cat >&3 <<'JSON'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp-smoke","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
@@ -23,12 +23,11 @@ JSON
 # Read until the coal_find response arrives, then close stdin so the
 # server exits. The timeout above bounds a hung server.
 out=""
-while IFS= read -r line <&"${MCP[0]}"; do
+while IFS= read -r line <&4; do
   out+="$line"$'\n'
   case "$line" in *'"id":3'*) break ;; esac
 done
-exec {MCP[1]}>&-
-wait "$MCP_PID" 2>/dev/null || true
+mcp_stop
 printf '%s' "$out"
 
 find_line=$(printf '%s' "$out" | grep '"id":3' || true)
