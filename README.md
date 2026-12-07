@@ -106,13 +106,14 @@ The MVP is Phase 1. Phases 2 through 5 describe where this goes if Phase 1 holds
 - Claude Code hooks: capture on write, queue the summary at session end
 - Resume: the next step on screen before you type; `coal resume` opens the session from it
 - History: `~/.coal/` is a git repo, committed by the daemon
-- MCP server, `coal` CLI, local web UI
+- MCP server and `coal` CLI. The local web UI is Phase 2, not a Phase 1 gate item (ADR-020, #26, #46)
 - One binary, `coal`, with the library under `internal/`
 
 Done when: the week six retro. If I have not reached for it unprompted at least five times in a week, I stop.
 
 ### Phase 2: Reach
 
+- Local web UI completion, including a published or replaced framework (ADR-020, #26, #46). The UI Specialist is a Phase 2 hire
 - Cursor and Codex adapters on the Phase 1 capture contract
 - `coal import` (ADR-012): build manifests from session logs already on disk and from claude.ai and ChatGPT exports (a first version, `coal import claude-code`, already exists)
 - Browser capture from claude.ai and chatgpt.com, if import is not enough
