@@ -7,7 +7,7 @@ name: Install test
 on:
   pull_request:
   push:
-    branches: [main, t12-one-command-install] # TEMP: pre-PR proof run; reverted before the PR
+    branches: [main]
   workflow_dispatch:
 
 permissions:
