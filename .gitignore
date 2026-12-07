@@ -11,3 +11,6 @@ _site/
 
 # Local Claude Code settings (the COAL hooks for this checkout)
 .claude/settings.local.json
+
+# Locally built binary at the repo root (never commit this)
+/coal

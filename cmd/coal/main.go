@@ -9,7 +9,10 @@ import (
 	"github.com/calebtonn/coal/internal/paths"
 )
 
-const appVersion = "0.1.0-poc"
+// appVersion is the version coal reports. A release build sets it from the
+// tag with -ldflags "-X main.appVersion=<version>" (.goreleaser.yaml); a
+// plain go build keeps this default.
+var appVersion = "0.1.0-poc"
 
 var homeFlag string
 

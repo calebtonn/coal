@@ -1,0 +1,81 @@
+name: Install test
+
+# The clean-machine check for T12 (ADR-021). Builds the release archives as a
+# snapshot, removes Go from the runner, then runs scripts/install.sh against
+# the snapshot and follows the README quickstart to a recorded manifest.
+# It publishes nothing: `goreleaser release --snapshot` skips publishing.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      # Builds all four targets, as the release does; the runner's own archive
+      # is the one the installer picks.
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.5
+          args: release --snapshot --clean
+
+      # Separate step: from here on this runner has no Go. Strip PATH entries
+      # that mention go, clear the Go variables, and move every Go install out
+      # of the way (setup-go's tool cache, /usr/local/go, Homebrew's symlink),
+      # because GITHUB_PATH re-adds the setup-go directory to every later step.
+      - name: Remove Go
+        run: |
+          set -eu
+          clean=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vi 'go' | paste -sd: -)
+          echo "PATH=$clean" >> "$GITHUB_ENV"
+          for v in GOROOT GOPATH GOBIN GOFLAGS GOTOOLCHAIN; do echo "$v=" >> "$GITHUB_ENV"; done
+          for d in /usr/local/go "${RUNNER_TOOL_CACHE:-/nonexistent}/go" "$HOME/go" "$HOME/sdk" \
+                   /opt/homebrew/opt/go /opt/homebrew/Cellar/go /usr/local/opt/go /usr/local/Cellar/go; do
+            if [ -e "$d" ]; then sudo mv "$d" "$d.removed"; fi
+          done
+          # Any go still reachable (Homebrew's bin/go symlink, /usr/bin/go).
+          while p=$(command -v go 2>/dev/null); do
+            sudo mv "$p" "$p.removed"
+            hash -r
+          done
+          export PATH="$clean"
+          hash -r
+          if command -v go; then echo "go is still reachable" >&2; exit 1; fi
+          echo "go is gone"
+
+      - name: Install and follow the README to a manifest
+        run: |
+          set -eu
+          if command -v go; then echo "go is reachable" >&2; exit 1; fi
+          if [ -n "${GOROOT:-}" ] || [ -n "${GOPATH:-}" ]; then echo "GOROOT or GOPATH is set" >&2; exit 1; fi
+          scripts/install-smoke.sh dist | tee "$RUNNER_TEMP/smoke.out"
+          secs=$(sed -n 's/^elapsed_seconds=//p' "$RUNNER_TEMP/smoke.out")
+          {
+            echo "### Install test on ${{ matrix.os }}"
+            echo
+            echo "Install through recorded manifest, with no Go on the runner: **${secs}s** (the README budget is 600s)."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -48,12 +50,9 @@ func adapterCmd() *cobra.Command {
 				if settings == "" {
 					return errors.New("--settings is required in the POC, so COAL never edits ~/.claude/ on its own")
 				}
-				bin, err := os.Executable()
+				bin, err := hookBinary()
 				if err != nil {
 					return err
-				}
-				if r, err := filepath.EvalSymlinks(bin); err == nil {
-					bin = r
 				}
 				home := ""
 				if homeFlag != "" || os.Getenv(paths.EnvHome) != "" {
@@ -61,8 +60,12 @@ func adapterCmd() *cobra.Command {
 						return err
 					}
 				}
-				if err := editSettings(settings, bin, home, install); err != nil {
+				warnings, err := editSettings(settings, bin, home, install)
+				if err != nil {
 					return err
+				}
+				for _, w := range warnings {
+					fmt.Fprintln(cmd.ErrOrStderr(), w)
 				}
 				verb := "removed COAL hooks from"
 				if install {
@@ -86,56 +89,252 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// commandMarker ends every hook command COAL writes. Claude Code runs hook
+// commands through sh -c (checked on 2026-12-07 with Claude Code 2.1.337 on
+// Linux: $0 was /bin/sh and its parent was claude), so a trailing comment is
+// inert and tells a reader of settings.json whose hook this is. Like _coal it
+// is a hint; the matcher accepts commands with or without it.
+const commandMarker = "# coal-managed"
+
 // hookCommand is the shell command one hook runs.
 func hookCommand(bin, home, arg string) string {
-	cmd := shellQuote(bin) + " hook " + arg
+	cmd := shellQuote(bin) + " hook " + arg + " " + commandMarker
 	if home != "" {
 		cmd = paths.EnvHome + "=" + shellQuote(home) + " " + cmd
 	}
 	return cmd
 }
 
-// isOurs reports whether a hook handler runs `coal hook <event>` for
-// one of the adapter's events, from any directory, so a moved or
-// rebuilt binary replaces its old entries instead of adding more. The
-// running binary bin also counts under any name.
-func isOurs(h any, bin string) bool {
-	m, ok := h.(map[string]any)
-	if !ok {
-		return false
+// ownerKey is a best-effort hint stamped on every handler COAL writes. It is
+// never the identity: Claude Code rewrites settings.json from its own schema
+// and drops keys it does not know (anthropics/claude-code#88113, ADR-021).
+const ownerKey = "_coal"
+
+// hookBinary is the path written into hook commands and printed in MCP
+// config. It is not symlink-resolved: a resolved path such as a Homebrew
+// Cellar version directory breaks on upgrade. When `coal` on PATH is the
+// running binary, that PATH location is used; otherwise the executable's
+// own path.
+func hookBinary() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
 	}
-	c, _ := m["command"].(string)
-	for _, ah := range adapterHooks {
-		prog, _, found := strings.Cut(c+" ", " hook "+ah.arg+" ")
-		if !found {
-			continue
-		}
-		fields := strings.Fields(prog)
-		if len(fields) == 0 {
-			continue
-		}
-		if p := strings.Trim(fields[len(fields)-1], `'"`); filepath.Base(p) == "coal" || p == bin || strings.HasSuffix(prog, shellQuote(bin)) {
-			return true
+	onPath, _ := exec.LookPath("coal")
+	if onPath != "" {
+		if abs, err := filepath.Abs(onPath); err == nil {
+			onPath = abs
 		}
 	}
-	return false
+	return pickBinary(exe, onPath), nil
 }
 
-// editSettings removes this binary's hooks from the settings file and,
-// when install is set, adds them back, so install is idempotent. Other
+// pickBinary returns onPath when it is the same file as exe, else exe.
+func pickBinary(exe, onPath string) string {
+	if onPath == "" {
+		return exe
+	}
+	a, err1 := os.Stat(exe)
+	b, err2 := os.Stat(onPath)
+	if err1 == nil && err2 == nil && os.SameFile(a, b) {
+		return onPath
+	}
+	return exe
+}
+
+// shellWords splits a command line the way sh would for the shapes
+// hookCommand writes: single and double quotes, backslash escapes, adjacent
+// quoted pieces joined. ok is false on an unterminated quote.
+func shellWords(s string) (words []string, ok bool) {
+	var cur strings.Builder
+	have := false
+	var quote rune
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		c := rs[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			} else {
+				cur.WriteRune(c)
+			}
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			} else if c == '\\' && i+1 < len(rs) {
+				i++
+				cur.WriteRune(rs[i])
+			} else {
+				cur.WriteRune(c)
+			}
+		case c == '\'' || c == '"':
+			quote, have = c, true
+		case c == '\\' && i+1 < len(rs):
+			i++
+			cur.WriteRune(rs[i])
+			have = true
+		case c == '#' && !have: // a comment runs to the end of the command
+			i = len(rs)
+		case c == ' ' || c == '\t':
+			if have {
+				words = append(words, cur.String())
+				cur.Reset()
+				have = false
+			}
+		default:
+			cur.WriteRune(c)
+			have = true
+		}
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	if have {
+		words = append(words, cur.String())
+	}
+	return words, true
+}
+
+func isEnvAssign(w string) bool {
+	k, _, found := strings.Cut(w, "=")
+	if !found || k == "" {
+		return false
+	}
+	for i, c := range k {
+		if !(c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// coalHookProgram reports the program of a hook handler that is a COAL
+// hook for event: its command, after optional leading NAME=value
+// assignments, is `<program> hook <arg>` where the program's base name is
+// coal (or is bin, the running binary, whatever it is named) and arg is the
+// argument for exactly this event. Identity is the command string alone.
+func coalHookProgram(h any, event, bin string) (prog string, ok bool) {
+	m, isMap := h.(map[string]any)
+	if !isMap {
+		return "", false
+	}
+	cmd, _ := m["command"].(string)
+	want := ""
+	for _, ah := range adapterHooks {
+		if ah.event == event {
+			want = ah.arg
+		}
+	}
+	if want == "" {
+		return "", false
+	}
+	words, wok := shellWords(cmd)
+	if !wok {
+		return "", false
+	}
+	i := 0
+	for i < len(words) && isEnvAssign(words[i]) {
+		i++
+	}
+	if len(words)-i != 3 || words[i+1] != "hook" || words[i+2] != want || filepath.Base(words[i]) != "coal" && words[i] != bin {
+		return "", false
+	}
+	return words[i], true
+}
+
+type progKind int
+
+const (
+	progSame    progKind = iota // the same file as the running binary
+	progMissing                 // no such program on disk or PATH
+	progOther                   // a different coal that exists
+)
+
+// classifyProgram says how a hook's coal program relates to bin.
+func classifyProgram(prog, bin string) progKind {
+	p := prog
+	if !strings.Contains(p, "/") {
+		found, err := exec.LookPath(p)
+		if err != nil {
+			return progMissing
+		}
+		p = found
+	}
+	pi, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return progMissing
+	}
+	bi, berr := os.Stat(bin)
+	if err == nil && berr == nil && os.SameFile(pi, bi) {
+		return progSame
+	}
+	if p == bin {
+		return progSame
+	}
+	return progOther
+}
+
+// editSettings removes COAL's hooks from the settings file and, when
+// install is set, adds them back, so install is idempotent. A hook is
+// COAL's when its command is `[ENV=v ...] <prog> hook <its event>` with
+// a program named coal (or the running binary under another name). Those whose program is bin, or no longer exists,
+// are removed. Those whose program is a different coal that exists are
+// kept and reported in the returned warnings, one per program. Other
 // settings and hooks are kept. The content before the first change goes
 // to <file>.bak, which is never overwritten, and the new file is written
 // atomically.
-func editSettings(path, bin, home string, install bool) error {
+func editSettings(path, bin, home string, install bool) (warnings []string, err error) {
+	seen := map[string]bool{}
+	warn := func(prog string) {
+		if seen[prog] {
+			return
+		}
+		seen[prog] = true
+		warnings = append(warnings, fmt.Sprintf("warning: %s also has COAL hooks that run another coal, %s, which exists; they were kept. "+
+			"Remove them with: %s adapter uninstall claude-code --settings %s (or delete them from the file by hand). "+
+			"Two sets of hooks count every session twice.", path, prog, shellQuote(prog), shellQuote(path)))
+	}
+	return warnings, editSettingsWith(path, bin, home, install, warn)
+}
+
+func editSettingsWith(path, bin, home string, install bool, warn func(string)) error {
+	// A settings file that is a symlink (a dotfiles manager) is edited
+	// where it points; the link stays. A dangling link is an error, not a
+	// reason to replace it with a regular file.
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("%s is a symlink that cannot be followed: %w", path, err)
+		}
+		path = resolved
+	}
 	old, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	// New files and directories are private; an existing file keeps its mode.
+	mode := fs.FileMode(0o600)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
 	settings := map[string]any{}
 	if len(bytes.TrimSpace(old)) > 0 {
-		if err := json.Unmarshal(old, &settings); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(old))
+		dec.UseNumber() // numbers go back out as written, not through float64
+		var top any
+		if err := dec.Decode(&top); err != nil {
 			return fmt.Errorf("%s is not valid JSON: %w", path, err)
 		}
+		// Exactly one value: trailing data would be dropped on rewrite.
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			return fmt.Errorf("%s is not valid JSON: unexpected data after the first value; nothing was changed", path)
+		}
+		obj, isObj := top.(map[string]any)
+		if !isObj {
+			return fmt.Errorf("%s is not a JSON object (the settings file must be {...}); nothing was changed", path)
+		}
+		settings = obj
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
 	if hooks == nil {
@@ -143,6 +342,15 @@ func editSettings(path, bin, home string, install bool) error {
 			return fmt.Errorf("%s: \"hooks\" is not an object", path)
 		}
 		hooks = map[string]any{}
+	}
+	if install {
+		for _, h := range adapterHooks {
+			if v, exists := hooks[h.event]; exists {
+				if _, ok := v.([]any); !ok {
+					return fmt.Errorf("%s: hooks.%s is not an array, so COAL cannot add to it; fix or remove it and run install again (file unchanged)", path, h.event)
+				}
+			}
+		}
 	}
 	for event, v := range hooks {
 		groups, ok := v.([]any)
@@ -159,7 +367,13 @@ func editSettings(path, bin, home string, install bool) error {
 			}
 			var rest []any
 			for _, h := range hs {
-				if !isOurs(h, bin) {
+				prog, ours := coalHookProgram(h, event, bin)
+				if !ours {
+					rest = append(rest, h)
+					continue
+				}
+				if classifyProgram(prog, bin) == progOther {
+					warn(prog)
 					rest = append(rest, h)
 				}
 			}
@@ -176,7 +390,7 @@ func editSettings(path, bin, home string, install bool) error {
 	}
 	if install {
 		for _, h := range adapterHooks {
-			handler := map[string]any{"type": "command", "command": hookCommand(bin, home, h.arg)}
+			handler := map[string]any{"type": "command", "command": hookCommand(bin, home, h.arg), ownerKey: true}
 			if h.timeout > 0 {
 				handler["timeout"] = h.timeout
 			}
@@ -193,32 +407,36 @@ func editSettings(path, bin, home string, install bool) error {
 	} else {
 		settings["hooks"] = hooks
 	}
-	data, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(settings); err != nil {
 		return err
 	}
-	data = append(data, '\n')
+	data := buf.Bytes()
 	if bytes.Equal(data, old) {
 		return nil
 	}
 	// Keep the first .bak: it holds the settings from before COAL.
 	if _, err := os.Stat(path + ".bak"); old != nil && errors.Is(err, fs.ErrNotExist) {
-		if err := writeFileAtomic(path+".bak", old); err != nil {
+		// The copy is never looser than the file it came from.
+		if err := writeFileAtomic(path+".bak", old, mode); err != nil {
 			return err
 		}
 	}
-	return writeFileAtomic(path, data)
+	return writeFileAtomic(path, data, mode)
 }
 
-func writeFileAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+// writeFileAtomic writes data to path through a temp file in the same
+// directory, synced before the rename, with permissions mode. Missing
+// parent directories are created 0700; existing ones are left alone.
+func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	mode := fs.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp") // created 0600
 	if err != nil {
 		return err
 	}
@@ -226,11 +444,19 @@ func writeFileAtomic(path string, data []byte) error {
 	if err == nil {
 		err = f.Chmod(mode)
 	}
+	if err == nil {
+		err = f.Sync()
+	}
 	if err = errors.Join(err, f.Close()); err == nil {
 		err = os.Rename(f.Name(), path)
 	}
 	if err != nil {
 		os.Remove(f.Name())
+		return err
 	}
-	return err
+	if d, derr := os.Open(dir); derr == nil { // make the rename durable; best effort
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }

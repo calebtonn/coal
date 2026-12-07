@@ -154,6 +154,22 @@ func TestHookNeverFails(t *testing.T) {
 	}
 }
 
+func TestHookIgnoresTrailingHashComment(t *testing.T) {
+	home := t.TempDir()
+	// A trailing "# comment" may arrive as argv when the hook is not
+	// run through a shell (Security L8).
+	hookRun(t, home, "{}", "hook", "stop", "#", "coal-managed")
+	var out bytes.Buffer
+	root := rootCmd()
+	root.SetIn(strings.NewReader("{}"))
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"--home", home, "hook", "#", "coal-managed"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("hook with only a comment should be rejected")
+	}
+}
+
 func TestAdapterRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	settings := filepath.Join(dir, "settings.json")
@@ -197,12 +213,16 @@ func TestAdapterRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	bin, _ := os.Executable()
-	bin, _ = filepath.EvalSymlinks(bin)
+	// The hook path is the stable one (PATH coal when it is the running
+	// binary, else os.Executable unresolved), not a symlink-resolved path.
+	bin, err := hookBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if s.Model != "opus" || len(s.Hooks) != 5 || len(s.Hooks["Stop"]) != 2 || s.Hooks["Stop"][0].Hooks[0].Command != "notify-send done" {
 		t.Fatalf("settings:\n%s", b)
 	}
-	want := "COAL_HOME='" + filepath.Join(dir, "coal home") + "' " + shellQuote(bin) + " hook stop"
+	want := "COAL_HOME='" + filepath.Join(dir, "coal home") + "' " + shellQuote(bin) + " hook stop " + commandMarker
 	if got := s.Hooks["Stop"][1].Hooks[0].Command; got != want {
 		t.Errorf("command = %q, want %q", got, want)
 	}
@@ -215,7 +235,7 @@ func TestAdapterRoundTrip(t *testing.T) {
 
 	// A binary that moved is replaced, not added again, and the first
 	// .bak, the settings from before COAL, is kept.
-	if err := editSettings(settings, "/old/place/coal", "", true); err != nil {
+	if _, err := editSettings(settings, "/old/place/coal", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := run("adapter", "install", "claude-code", "--settings", settings); err != nil {

@@ -1,0 +1,54 @@
+# GoReleaser v2 config. A tag `v*` runs it from .github/workflows/release.yml;
+# install-test.yml runs it with --snapshot. ADR-021.
+#
+# The binary is pure Go (modernc.org/sqlite, no cgo), so CGO_ENABLED=0 and
+# one runner builds all four targets. Archives are named
+#   coal_<version>_<os>_<arch>.tar.gz
+# with the version without its leading "v". scripts/install.sh depends on
+# those names and on checksums.txt, so change them together.
+version: 2
+
+project_name: coal
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: coal
+    main: ./cmd/coal
+    binary: coal
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.appVersion={{.Version}}
+
+archives:
+  - id: coal
+    formats: [tar.gz]
+    name_template: "coal_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+  extra_files:
+    - glob: scripts/install.sh
+
+# The release is created as a draft, so a failed run never leaves a published
+# half-release and the maintainer decides when it goes live (ADR-021).
+release:
+  draft: true
+  # The installer is a release asset, so README can point at
+  # releases/latest/download/install.sh, and checksums.txt lists it.
+  extra_files:
+    - glob: scripts/install.sh
+
+changelog:
+  disable: true
