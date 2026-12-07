@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/calebtonn/coal/internal/manifest"
@@ -88,9 +89,32 @@ func ProjectRoot(cwd string) string {
 	}
 }
 
-// warn logs a marker warning. Tests swap it out.
-var warn = func(format string, args ...any) {
+// defaultWarn writes one line to standard error. That is the sink for
+// CLI commands. Hooks replace it with SetWarn so the line goes to
+// logs/coal.log instead of the session.
+func defaultWarn(format string, args ...any) {
 	log.Printf("marker: "+format, args...)
+}
+
+// warnSink holds the current warning function. atomic.Value makes
+// SetWarn safe to call from a hook while another goroutine warns.
+var warnSink atomic.Value // func(string, ...any)
+
+func init() { warnSink.Store(defaultWarn) }
+
+// SetWarn sets the function that receives marker warnings. A nil fn
+// restores the default, which writes one line to standard error. The
+// hook command points this at the hook log. It adds no store or log
+// dependency to this package.
+func SetWarn(fn func(format string, args ...any)) {
+	if fn == nil {
+		fn = defaultWarn
+	}
+	warnSink.Store(fn)
+}
+
+func warn(format string, args ...any) {
+	warnSink.Load().(func(string, ...any))(format, args...)
 }
 
 // commonDir returns the git directory holding config and info/ for the
@@ -210,7 +234,7 @@ func backPointsAt(dir, root string) bool {
 			if !filepath.IsAbs(p) {
 				p = filepath.Join(dir, p)
 			}
-			if resolve(p) == filepath.Join(root, ".git") {
+			if resolve(p) == resolve(filepath.Join(root, ".git")) {
 				return true
 			}
 		}
@@ -533,7 +557,11 @@ func exclude(root string) error {
 		return err
 	}
 	// Write to the resolved path, which must still be inside the git
-	// directory, so a link swapped in after the checks above is caught.
+	// directory. That catches a symlink to a path outside the git
+	// directory swapped in after the Lstat checks. O_NOFOLLOW on the
+	// resolved path does not stop a swap to another regular file
+	// inside the git directory; that needs write access to info/ and
+	// is a planned follow-up (openat on a directory fd).
 	real := resolve(path)
 	if !under(real, gd) {
 		warn("not adding %s to %s: it resolves outside the git directory %s; add %s to .gitignore instead", FileName, path, gd, FileName)

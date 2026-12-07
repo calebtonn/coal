@@ -429,9 +429,8 @@ func TestGitDirOutsideProjectIgnored(t *testing.T) {
 	}
 
 	var logged string
-	old := warn
-	warn = func(format string, args ...any) { logged = fmt.Sprintf(format, args...) }
-	t.Cleanup(func() { warn = old })
+	SetWarn(func(format string, args ...any) { logged = fmt.Sprintf(format, args...) })
+	t.Cleanup(func() { SetWarn(nil) })
 
 	if got := OriginRemote(proj); got != "" {
 		t.Errorf("OriginRemote read a gitdir outside the project: %q", got)
@@ -523,9 +522,8 @@ func TestActivate(t *testing.T) {
 func quiet(t *testing.T) *[]string {
 	t.Helper()
 	var got []string
-	old := warn
-	warn = func(format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) }
-	t.Cleanup(func() { warn = old })
+	SetWarn(func(format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) })
+	t.Cleanup(func() { SetWarn(nil) })
 	return &got
 }
 
