@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -28,12 +27,9 @@ func initCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintln(out, dir)
-			bin, err := os.Executable()
+			bin, err := hookBinary()
 			if err != nil {
 				return nil // the data directory exists; only the hints need the path
-			}
-			if r, err := filepath.EvalSymlinks(bin); err == nil {
-				bin = r
 			}
 			custom := homeFlag != "" || os.Getenv(paths.EnvHome) != ""
 			fmt.Fprint(out, initNextSteps(bin, dir, custom))

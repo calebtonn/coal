@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -48,12 +49,9 @@ func adapterCmd() *cobra.Command {
 				if settings == "" {
 					return errors.New("--settings is required in the POC, so COAL never edits ~/.claude/ on its own")
 				}
-				bin, err := os.Executable()
+				bin, err := hookBinary()
 				if err != nil {
 					return err
-				}
-				if r, err := filepath.EvalSymlinks(bin); err == nil {
-					bin = r
 				}
 				home := ""
 				if homeFlag != "" || os.Getenv(paths.EnvHome) != "" {
@@ -61,8 +59,12 @@ func adapterCmd() *cobra.Command {
 						return err
 					}
 				}
-				if err := editSettings(settings, bin, home, install); err != nil {
+				warnings, err := editSettings(settings, bin, home, install)
+				if err != nil {
 					return err
+				}
+				for _, w := range warnings {
+					fmt.Fprintln(cmd.ErrOrStderr(), w)
 				}
 				verb := "removed COAL hooks from"
 				if install {
@@ -95,43 +97,198 @@ func hookCommand(bin, home, arg string) string {
 	return cmd
 }
 
-// ownerKey marks a hook handler COAL wrote. Claude Code ignores keys it
-// does not know. It is how install and uninstall find COAL's own entries
-// after the binary moved, without matching other tools' hooks.
+// ownerKey is a best-effort hint stamped on every handler COAL writes. It is
+// never the identity: Claude Code rewrites settings.json from its own schema
+// and drops keys it does not know (anthropics/claude-code#88113, ADR-021).
 const ownerKey = "_coal"
 
-// isOurs reports whether a hook handler is one COAL installed: it carries
-// the ownerKey marker, or, for a handler written before the marker
-// existed, its command runs this binary bin by its exact path as
-// `[COAL_HOME=...] <bin> hook <event>`. A program that is merely named
-// coal is not ours.
-func isOurs(h any, bin string) bool {
-	m, ok := h.(map[string]any)
-	if !ok {
-		return false
+// hookBinary is the path written into hook commands and printed in MCP
+// config. It is not symlink-resolved: a resolved path such as a Homebrew
+// Cellar version directory breaks on upgrade. When `coal` on PATH is the
+// running binary, that PATH location is used; otherwise the executable's
+// own path.
+func hookBinary() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
 	}
-	if v, _ := m[ownerKey].(bool); v {
-		return true
-	}
-	c, _ := m["command"].(string)
-	for _, ah := range adapterHooks {
-		prog, _, found := strings.Cut(c+" ", " hook "+ah.arg+" ")
-		if !found {
-			continue
-		}
-		if q := shellQuote(bin); prog == q || strings.HasSuffix(prog, " "+q) {
-			return true
+	onPath, _ := exec.LookPath("coal")
+	if onPath != "" {
+		if abs, err := filepath.Abs(onPath); err == nil {
+			onPath = abs
 		}
 	}
-	return false
+	return pickBinary(exe, onPath), nil
 }
 
-// editSettings removes this binary's hooks from the settings file and,
-// when install is set, adds them back, so install is idempotent. Other
+// pickBinary returns onPath when it is the same file as exe, else exe.
+func pickBinary(exe, onPath string) string {
+	if onPath == "" {
+		return exe
+	}
+	a, err1 := os.Stat(exe)
+	b, err2 := os.Stat(onPath)
+	if err1 == nil && err2 == nil && os.SameFile(a, b) {
+		return onPath
+	}
+	return exe
+}
+
+// shellWords splits a command line the way sh would for the shapes
+// hookCommand writes: single and double quotes, backslash escapes, adjacent
+// quoted pieces joined. ok is false on an unterminated quote.
+func shellWords(s string) (words []string, ok bool) {
+	var cur strings.Builder
+	have := false
+	var quote rune
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		c := rs[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			} else {
+				cur.WriteRune(c)
+			}
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			} else if c == '\\' && i+1 < len(rs) {
+				i++
+				cur.WriteRune(rs[i])
+			} else {
+				cur.WriteRune(c)
+			}
+		case c == '\'' || c == '"':
+			quote, have = c, true
+		case c == '\\' && i+1 < len(rs):
+			i++
+			cur.WriteRune(rs[i])
+			have = true
+		case c == ' ' || c == '\t':
+			if have {
+				words = append(words, cur.String())
+				cur.Reset()
+				have = false
+			}
+		default:
+			cur.WriteRune(c)
+			have = true
+		}
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	if have {
+		words = append(words, cur.String())
+	}
+	return words, true
+}
+
+func isEnvAssign(w string) bool {
+	k, _, found := strings.Cut(w, "=")
+	if !found || k == "" {
+		return false
+	}
+	for i, c := range k {
+		if !(c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// coalHookProgram reports the program of a hook handler that is a COAL
+// hook for event: its command, after optional leading NAME=value
+// assignments, is `<program> hook <arg>` where the program's base name is
+// coal (or is bin, the running binary, whatever it is named) and arg is the
+// argument for exactly this event. Identity is the command string alone.
+func coalHookProgram(h any, event, bin string) (prog string, ok bool) {
+	m, isMap := h.(map[string]any)
+	if !isMap {
+		return "", false
+	}
+	cmd, _ := m["command"].(string)
+	want := ""
+	for _, ah := range adapterHooks {
+		if ah.event == event {
+			want = ah.arg
+		}
+	}
+	if want == "" {
+		return "", false
+	}
+	words, wok := shellWords(cmd)
+	if !wok {
+		return "", false
+	}
+	i := 0
+	for i < len(words) && isEnvAssign(words[i]) {
+		i++
+	}
+	if len(words)-i != 3 || words[i+1] != "hook" || words[i+2] != want || filepath.Base(words[i]) != "coal" && words[i] != bin {
+		return "", false
+	}
+	return words[i], true
+}
+
+type progKind int
+
+const (
+	progSame    progKind = iota // the same file as the running binary
+	progMissing                 // no such program on disk or PATH
+	progOther                   // a different coal that exists
+)
+
+// classifyProgram says how a hook's coal program relates to bin.
+func classifyProgram(prog, bin string) progKind {
+	p := prog
+	if !strings.Contains(p, "/") {
+		found, err := exec.LookPath(p)
+		if err != nil {
+			return progMissing
+		}
+		p = found
+	}
+	pi, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return progMissing
+	}
+	bi, berr := os.Stat(bin)
+	if err == nil && berr == nil && os.SameFile(pi, bi) {
+		return progSame
+	}
+	if p == bin {
+		return progSame
+	}
+	return progOther
+}
+
+// editSettings removes COAL's hooks from the settings file and, when
+// install is set, adds them back, so install is idempotent. A hook is
+// COAL's when its command is `[ENV=v ...] <prog> hook <its event>` with
+// a program named coal (or the running binary under another name). Those whose program is bin, or no longer exists,
+// are removed. Those whose program is a different coal that exists are
+// kept and reported in the returned warnings, one per program. Other
 // settings and hooks are kept. The content before the first change goes
 // to <file>.bak, which is never overwritten, and the new file is written
 // atomically.
-func editSettings(path, bin, home string, install bool) error {
+func editSettings(path, bin, home string, install bool) (warnings []string, err error) {
+	seen := map[string]bool{}
+	warn := func(prog string) {
+		if seen[prog] {
+			return
+		}
+		seen[prog] = true
+		warnings = append(warnings, fmt.Sprintf("warning: %s also has COAL hooks that run another coal, %s, which exists; they were kept. "+
+			"Remove them with: %s adapter uninstall claude-code --settings %s (or delete them from the file by hand). "+
+			"Two sets of hooks count every session twice.", path, prog, shellQuote(prog), shellQuote(path)))
+	}
+	return warnings, editSettingsWith(path, bin, home, install, warn)
+}
+
+func editSettingsWith(path, bin, home string, install bool, warn func(string)) error {
 	// A settings file that is a symlink (a dotfiles manager) is edited
 	// where it points; the link stays. A dangling link is an error, not a
 	// reason to replace it with a regular file.
@@ -190,7 +347,13 @@ func editSettings(path, bin, home string, install bool) error {
 			}
 			var rest []any
 			for _, h := range hs {
-				if !isOurs(h, bin) {
+				prog, ours := coalHookProgram(h, event, bin)
+				if !ours {
+					rest = append(rest, h)
+					continue
+				}
+				if classifyProgram(prog, bin) == progOther {
+					warn(prog)
 					rest = append(rest, h)
 				}
 			}

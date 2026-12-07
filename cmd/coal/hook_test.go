@@ -211,7 +211,7 @@ func TestAdapterRoundTrip(t *testing.T) {
 
 	// A binary that moved is replaced, not added again, and the first
 	// .bak, the settings from before COAL, is kept.
-	if err := editSettings(settings, "/old/place/coal", "", true); err != nil {
+	if _, err := editSettings(settings, "/old/place/coal", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := run("adapter", "install", "claude-code", "--settings", settings); err != nil {
