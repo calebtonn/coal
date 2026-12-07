@@ -1,6 +1,8 @@
 # COAL status
 
-Updated 2026-12-07. #23 is fixed: the importer resolves symlinks on both sides before it checks that a file is inside the project, so projects under `/tmp` or `/var` on macOS keep their artifacts on import; `internal/importer/claudecode` now passes on macOS and runs in the required macOS step. Two test packages still fail there (#24, #31). The gate week starts when #21, #24, #25, #27, #28 and #31 are closed (#26 is not a gate bug, ADR-020).
+Updated 2026-12-07. #23 is fixed: the importer resolves symlinks on both sides before it checks that a file is inside the project, so projects under `/tmp` or `/var` on macOS keep their artifacts on import; `internal/importer/claudecode` now passes on macOS and runs in the required macOS step. Two test packages still fail there (#24, #31). The gate week starts when #21, #24, #27, #28 and #31 are closed. #26 stays open but is outside the gate (ADR-020).
+
+Updated 2026-12-07. #25 is fixed: the Makefile finds Go on `PATH`, and the demo scripts run on stock macOS bash 3.2 and BSD tools (`scripts/portable.sh`). The gate week starts when #21, #23, #24, #27, #28 and #31 are closed. #26 stays open but is outside the gate (ADR-020).
 
 Updated 2026-11-09. #22 is fixed: COAL sets the MIME of every extension it classifies from its own table, so a `.md` is `text/markdown` and a `.ts` is TypeScript on every machine; `internal/daemon` now passes on macOS. The gate week starts when #21, #23 to #28 and #31 are closed.
 
@@ -10,7 +12,7 @@ Updated 2026-11-08. This change adds the anti-drift checks: a Go CI workflow (`.
 
 Updated 2026-11-07. The proof of concept is merged. PR 29 merged `adopt-go` into `main` as `1ffd071`, with ADR-018 (stack and layout, supersedes ADR-005) and ADR-019 (schema 0.1 additions and artifact identity). Issues #5, #6 and #7 are closed as resolved by ADR-019. `poc/go` (last commit `d041c64`) is history: nothing is committed there any more, and work goes through GitHub issues and pull requests to `main` (`CONTRIBUTING.md`).
 
-On 2026-11-07 the code was built from a fresh clone on macOS: build and `go vet` clean; `make test` has three failing packages, all macOS-specific (#22, #23, #24); demo steps 1, 2, 3a, 3b and 4 pass with GNU bash 4+ and GNU coreutils, and step 5 fails only on the UI check, because the web UI needs the unpublished `@davenicoll/web-framework` sibling checkout (#26). The live Claude Code run in `DEMO.md` was done the same day with Claude Code 2.1.312: the hooks captured a manifest, the model recorded state over MCP with `coal_update_state`, a plain second session got the resume context and offered to continue, and `coal resume` started a third session whose first reply resumed. `coal import claude-code` works on non-symlinked paths. There is no release and no install path: `coal` is built from source with `make GO=/path/to/go build` and `coal version` prints `coal 0.1.0-poc (go1.27.3)`.
+On 2026-11-07 the code was built from a fresh clone on macOS: build and `go vet` clean; `make test` has three failing packages, all macOS-specific (#22, #23, #24); demo steps 1, 2, 3a, 3b and 4 pass with GNU bash 4+ and GNU coreutils (before #25 was fixed), and step 5 fails only on the UI check, because the web UI needs the unpublished `@davenicoll/web-framework` sibling checkout (#26). The live Claude Code run in `DEMO.md` was done the same day with Claude Code 2.1.312: the hooks captured a manifest, the model recorded state over MCP with `coal_update_state`, a plain second session got the resume context and offered to continue, and `coal resume` started a third session whose first reply resumed. `coal import claude-code` works on non-symlinked paths. There is no release and no install path: `coal` is built from source with `make build` and `coal version` prints `coal 0.1.0-poc (go1.27.3)`.
 
 Bugs found that day, one GitHub issue each, none fixed yet, each for its own PR to `main`:
 
@@ -19,7 +21,7 @@ Bugs found that day, one GitHub issue each, none fixed yet, each for its own PR 
 - #22 artifact MIME comes from the host mime.types (`.md` is text/plain on macOS, `.ts` is video/mp2t)
 - #23 the importer resolves symlinks too late; projects under /tmp or /var on macOS lose artifacts on import
 - #24 `sensitiveLocation` compares against an unresolved home, the `/proc` test is Linux-only, no macOS Library paths
-- #25 the Makefile hardcodes `~/.local/go`; the scripts need GNU bash 4.1+ and coreutils; DEMO.md lists no prerequisites
+- #25 the Makefile hardcoded `~/.local/go`, the scripts needed GNU bash 4.1+ and coreutils, and DEMO.md listed no prerequisites. Fixed: the Makefile finds Go on `PATH`, the scripts run on stock bash 3.2 and BSD tools (`scripts/portable.sh`), CI runs them that way on macOS, and DEMO.md lists the prerequisites
 - #26 the web UI depends on the unpublished `@davenicoll/web-framework`
 - #27 the `.coal` marker `$schema` URL returns 404
 - #28 `intent.summary` is a hard 200-character word cut
@@ -35,7 +37,7 @@ Try it: `make demo`, or follow `docs/poc/DEMO.md`. The one thing not run at that
 ## Done
 
 - Read the review, repo docs, issues #1 to #9 and #11 to #15, PR #10, and the Claude Code hooks reference.
-- Installed Go 1.27.3 under `~/.local/go`.
+- Installed Go 1.27.3 (at the time under `~/.local/go`; the Makefile now finds Go on `PATH`).
 - Wrote `docs/poc/PLAN.md`.
 - M0 toolchain and scaffold (`cc67131`): `go.mod`, `coal version`, `coal init`, `COAL_HOME` and `--home`, `Makefile`, gitignore rules.
 - M1 schema and manifest types: schema changes (`ad0e43e`); `internal/manifest`, `spec/embed.go` and `coal validate` in the commit that adds this line.
@@ -85,7 +87,7 @@ Try it: `make demo`, or follow `docs/poc/DEMO.md`. The one thing not run at that
 
 ## Next
 
-- Fix the seven open bugs, one issue and one PR to `main` each: #21, #24 to #28 and #31.
+- Fix the five open gate bugs, one issue and one PR to `main` each: #21, #24, #27, #28 and #31. #26 stays open but is outside the gate (ADR-020).
 - Then the Phase 1 gate week (T14 in `docs/05-MVP-TASKS.md`), which has not started.
 - Still open from the proof of concept: a Cursor or Codex adapter, and import from chat apps. The opt-in model summarizer landed in M11 as `config.summarizer`. The `CLAUDE.md` purge line (`a1a7969`) is on `main`.
 
@@ -121,7 +123,7 @@ Order from Dave, 2026-11-04, while the work was on `poc/go`: implement every iss
 
 - M4 daemon CSP for `index.html`: `default-src 'self'; script-src 'self' 'sha256-...'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'`. Compute the script hash at startup from the inline `data-wf-theme-init` script in the embedded `index.html`, because it changes when the framework changes. If a browser reports style violations, add `'unsafe-inline'` to `style-src` only.
 
-- The Makefile looks for Go at `~/.local/go/bin/go` and adds that directory to PATH; on a machine with Go elsewhere pass `GO=/path/to/go` (#25).
+- The Makefile finds Go on `PATH`; pass `GO=/path/to/go` to override it (#25).
 - Every manifest object keeps unknown fields on rewrite (`a914546`).
 - One builder ran `rm -r` on two empty temp directories it had just created in `/tmp`, outside the allowed paths. No data was involved.
 - Old `.sandbox/demo-*`, `.sandbox/e2e-*` and `.sandbox/review-*` directories accumulate. They are safe to delete; everything under `.sandbox/` is scratch.
