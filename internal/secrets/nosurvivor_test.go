@@ -45,6 +45,11 @@ var secretCases = []struct {
 	{"URL credentials", "postgres://admin:yourpass99@db/prod", "admin:yourpass99"},
 	{"private key", "k -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAxyz\nabcDEFghi123\n-----END RSA PRIVATE KEY----- end", "MIIEowIBAAKCAQEAxyz\nabcDEFghi123"},
 	{"private key", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQdGBFzzAAAAAAAAAAAAAAAA\nzzYYxxWWvvUUttSS\n-----END PGP PRIVATE KEY BLOCK-----", "lQdGBFzzAAAAAAAAAAAAAAAA\nzzYYxxWWvvUUttSS"},
+	{"URL credentials", "postgres://admin:p@ss99word@db/prod", "admin:p@ss99word"},
+	{"private key", "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\nMIIEpAIBAAKCAQEAqwerty\nzxcvbnASDFGH\n-----END RSA PRIVATE KEY-----", "MIIEpAIBAAKCAQEAqwerty\nzxcvbnASDFGH\n-----END RSA PRIVATE KEY-----"},
+	{"private key", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n\nQWERTYuiopASDFghjkl\n-----END OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEAAAAA\n\nQWERTYuiopASDFghjkl\n-----END OPENSSH PRIVATE KEY-----"},
+	{"private key", "k -----BEGIN RSA PRIVATE KEY-----\r\nProc-Type: 4,ENCRYPTED\r\n\r\nMIIEpAIBAAKCAQEAqwerty\r\n\r\nzxcvbnASDFGH\r\n-----END RSA PRIVATE KEY-----\r\nafter", "MIIEpAIBAAKCAQEAqwerty\r\n\r\nzxcvbnASDFGH\r\n-----END RSA PRIVATE KEY-----"},
+	{"private key", "-----BEGIN PGP PRIVATE KEY BLOCK-----\r\nVersion: x\r\n\r\nlQdGBFzzAAAAAAAAAAAA\r\n\r\nzzYYxxWWvvUUttSS\r\n-----END PGP PRIVATE KEY BLOCK-----", "lQdGBFzzAAAAAAAAAAAA\r\n\r\nzzYYxxWWvvUUttSS\r\n-----END PGP PRIVATE KEY BLOCK-----"},
 	{"env assignment", "DB_PASSWORD=Hunter2xyz\nnext", "Hunter2xyz"},
 	{"env assignment", "password=Hunter2xyz", "Hunter2xyz"},
 	{"env assignment", "API_KEY=ab12CD34ef56 # comment", "ab12CD34ef56"},
@@ -54,6 +59,9 @@ var secretCases = []struct {
 	{"generic secret", `password = "mychangeme"`, "mychangeme"},
 	{"generic secret", `{"api_key": "k8s-9f3a2b7c1d"}`, "k8s-9f3a2b7c1d"},
 	{"generic secret", "client_secret: 'Zq81xLmP0aa'", "Zq81xLmP0aa"},
+	{"env assignment", "SECRET_TOKEN = abc123def456ghi\nnext", "abc123def456ghi"},
+	{"env assignment", "db_password: hunter2xyz", "hunter2xyz"},
+	{"AWS secret key", "aws_secret_access_key=" + strings.Repeat("aB3/", 16) + " end", strings.Repeat("aB3/", 16)},
 }
 
 func survivor(out, secret string) string {

@@ -100,7 +100,7 @@ func RedactManifestRules(m *manifest.Manifest) []string {
 
 // uriUserinfo matches the scheme and userinfo of a URI such as
 // https://user:pass@host/.
-var uriUserinfo = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#@\s]+)@`)
+var uriUserinfo = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#\s]+)@`)
 
 // StripURIUserinfo removes credentials from the userinfo of a URI and
 // leaves the rest: user:pass@host becomes host. A userinfo with a password

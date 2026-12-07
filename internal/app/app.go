@@ -46,11 +46,13 @@ func Open(home string, opts ...store.Option) (*App, error) {
 		// rows leaves the old text in the file's free pages. Set it aside
 		// (renamed, not deleted) and let a fresh index be built below.
 		s.Log("index: upgrade failed: %v", err)
-		if index.NeedsUpgrade(path) {
+		// Only an index that is confirmed to be at another version is set
+		// aside. A probe error (busy, locked, permission) touches nothing.
+		if need, nerr := index.NeedsUpgrade(path); nerr != nil {
+			s.Log("index: not touching %s: %v", path, nerr)
+		} else if need {
 			// Zero it first, so the file set aside holds no old text.
-			for _, sfx := range append([]string{""}, index.Sidecars...) {
-				index.Scrub(path + sfx)
-			}
+			scrubFiles(s, path, true)
 			moved, merr := index.SetAside(path)
 			if merr != nil {
 				return nil, errors.Join(err, merr)
@@ -58,8 +60,11 @@ func Open(home string, opts ...store.Option) (*App, error) {
 			s.Log("index: moved the old index %v aside; it may hold old text, delete it once checked", moved)
 		}
 	}
+	cleanRebuilds(s, path)
 	ix, err := index.Open(path)
 	if err != nil && index.IsCorrupt(err) {
+		// The sidecars of a corrupt index may hold old text too.
+		scrubFiles(s, path, false)
 		moved, merr := index.SetAside(path)
 		if merr != nil {
 			return nil, errors.Join(err, merr)
@@ -93,8 +98,8 @@ func Open(home string, opts ...store.Option) (*App, error) {
 // it restarts or the next reindex. Zeroing the old file makes such a
 // process fail with a database error instead of serving the old text.
 func upgradeIndex(s *store.Store, path string) error {
-	if !index.NeedsUpgrade(path) {
-		return nil
+	if need, err := index.NeedsUpgrade(path); err != nil || !need {
+		return err
 	}
 	a := &App{Store: s}
 	unlock, err := a.indexLock(true)
@@ -102,8 +107,8 @@ func upgradeIndex(s *store.Store, path string) error {
 		return err
 	}
 	defer unlock()
-	if !index.NeedsUpgrade(path) { // another process upgraded it
-		return nil
+	if need, err := index.NeedsUpgrade(path); err != nil || !need { // another process upgraded it
+		return err
 	}
 	var rnd [6]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
@@ -139,9 +144,7 @@ func upgradeIndex(s *store.Store, path string) error {
 	for _, sfx := range index.Sidecars {
 		os.Remove(tmp + sfx)
 	}
-	for _, sfx := range append([]string{""}, index.Sidecars...) {
-		index.Scrub(path + sfx)
-	}
+	scrubFiles(s, path, true)
 	if err := os.Rename(tmp, path); err != nil {
 		cleanup()
 		return err
@@ -153,6 +156,43 @@ func upgradeIndex(s *store.Store, path string) error {
 	}
 	s.Log("index: rebuilt into a new file for schema upgrade: %d manifests", len(ms))
 	return nil
+}
+
+// scrubFiles zeroes the index file (when main is set) and its sidecars. A
+// path that is not a plain single-link file is skipped and logged.
+func scrubFiles(s *store.Store, path string, main bool) {
+	sfx := index.Sidecars
+	if main {
+		sfx = append([]string{""}, sfx...)
+	}
+	for _, x := range sfx {
+		if r := index.Scrub(path + x); r != "" {
+			s.Log("index: not zeroing: %s", r)
+		}
+	}
+}
+
+// cleanRebuilds removes the index.db.rebuild-* files a crashed upgrade left.
+// The exclusive lock is taken only when there is something to remove, so no
+// running upgrade loses its file.
+func cleanRebuilds(s *store.Store, path string) {
+	if len(index.RebuildFiles(path)) == 0 {
+		return
+	}
+	a := &App{Store: s}
+	unlock, err := a.indexLock(true)
+	if err != nil {
+		s.Log("index: cleaning rebuild files: %v", err)
+		return
+	}
+	defer unlock()
+	n, skipped := index.CleanRebuilds(path)
+	for _, r := range skipped {
+		s.Log("index: left in place: %s", r)
+	}
+	if n > 0 {
+		s.Log("index: removed %d leftover rebuild files", n)
+	}
 }
 
 // indexLock takes a flock on <home>/.index.lock: exclusive for a rebuild,

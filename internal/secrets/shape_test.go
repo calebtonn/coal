@@ -49,6 +49,10 @@ func TestIdempotentEverySample(t *testing.T) {
 		"prefix machine h login me password hunter2-secret and sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123",
 		"-----BEGIN PRIVATE KEY-----\nMIIE sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123\n-----END PRIVATE KEY-----",
 		"here: -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANB",
+		"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\nafter",
+		"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNz\n\nQWERTYuiop\n-----END OPENSSH PRIVATE KEY-----",
+		"-----BEGIN RSA PRIVATE KEY-----\r\nProc-Type: 4,ENCRYPTED\r\n\r\nMIIEpAIBAAKCAQEA\r\n-----END RSA PRIVATE KEY-----\r\nafter",
+		"postgres://admin:p@ss99word@db/prod",
 		"password = \"[redacted: generic secret]\" and password [redacted: netrc password]",
 		"machine h login me password [redacted: netrc password]",
 	)
@@ -130,6 +134,36 @@ func TestFooterlessKeyStops(t *testing.T) {
 	} {
 		if out, _ := RedactText(in); out != want {
 			t.Errorf("%q -> %q, want %q", in, out, want)
+		}
+	}
+}
+
+// An AWS secret key is 30 to 64 characters. A longer run after the keyword
+// is not a key and is left whole, never redacted part way.
+func TestAWSSecretKeyLength(t *testing.T) {
+	for _, n := range []int{30, 40, 64} {
+		in := "aws_secret_access_key=" + strings.Repeat("a", n) + " end"
+		if out := Redact(in); out != "aws_secret_access_key=[redacted: AWS secret key] end" {
+			t.Errorf("%d chars: %q", n, out)
+		}
+	}
+	// The spaced form, so the env rule (which needs a digit there) is out.
+	for _, n := range []int{65, 200} {
+		in := "aws_secret_access_key: " + strings.Repeat("a", n) + " end"
+		if out := Redact(in); out != in {
+			t.Errorf("%d chars changed: %q", n, out)
+		}
+	}
+}
+
+// A space around = or : counts only with a digit in the value.
+func TestSpacedAssignment(t *testing.T) {
+	for _, in := range []string{
+		"password = form.value", "token = user.token", "api_key = settings.apikey",
+		"the password: is stored elsewhere", "secret_token:abc123def456", "password = getPassword(user)",
+	} {
+		if out := Redact(in); out != in {
+			t.Errorf("%q changed: %q", in, out)
 		}
 	}
 }

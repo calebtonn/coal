@@ -68,28 +68,30 @@ var Rules = []Rule{
 		re:     regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?bearer\s+([A-Za-z0-9._~+/=-]{16,})`),
 		accept: func(b []byte, m []int) bool { return !placeholder(string(b[m[2]:m[3]])) }},
 	{Name: "URL credentials", group: 1,
-		re: regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://([^\s/:@"'<>\[\]]+:[^\s/@"'<>\[\]]+)@`),
+		re: regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://([^\s/:@"'<>\[\]]+:[^\s/?#"'<>\[\]]+)@`),
 		accept: func(b []byte, m []int) bool {
 			_, pass, _ := strings.Cut(string(b[m[2]:m[3]]), ":")
 			return !placeholder(pass)
 		}},
-	// The AWS secret access key is 40 base64 characters (30 or more are
+	// The AWS secret access key is 40 base64 characters (30 to 64 are
 	// taken, so a mistyped one is covered) with no prefix of its own, so it
-	// counts only after its name, quoted or not.
+	// counts only after its name, quoted or not. The match takes the whole
+	// run of base64 characters; a run longer than 64 is not a key and is
+	// left whole, never cut part way.
 	{Name: "AWS secret key", group: 1,
-		re:     regexp.MustCompile(`(?i)\baws[_-]secret[_-]access[_-]key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{30,}={0,2})`),
-		accept: func(b []byte, m []int) bool { return !placeholder(string(b[m[2]:m[3]])) }},
-	// An unquoted NAME=value with no spaces around the =, as in a .env
-	// file or a command line; code such as password = form.value is not
-	// matched. The
-	// name must be all upper case or all lower case, split on _ or -, with
-	// a secret word as one of its parts. The quoted form is the generic rule.
-	{Name: "env assignment", NotInTests: true, group: 2,
-		re: regexp.MustCompile(`\b([A-Za-z0-9_-]+)=([^\s"'` + "`" + `#=,;)][^\s"'` + "`" + `#,;)]{7,})`),
+		re: regexp.MustCompile(`(?i)\baws[_-]secret[_-]access[_-]key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{30,}={0,2})`),
 		accept: func(b []byte, m []int) bool {
-			v := string(b[m[4]:m[5]])
-			return secretName(string(b[m[2]:m[3]])) && !placeholder(v) && !callRe.MatchString(v)
+			v := string(b[m[2]:m[3]])
+			return len(strings.TrimRight(v, "=")) <= 64 && !placeholder(v)
 		}},
+	// An unquoted NAME=value, as in a .env file or a command line. The name
+	// must be all upper case or all lower case, split on _ or -, with a
+	// secret word as one of its parts. With no space around the = the value
+	// is taken as it is. With a space around = or :, the value must contain
+	// a digit, so code such as password = form.value is not matched; a
+	// spaced value with no digit is a documented limit. A bare name:value
+	// with no space is not matched. The quoted form is the generic rule.
+	{Name: "env assignment", NotInTests: true, find: envSpans},
 	{Name: "generic secret", NotInTests: true, group: 1,
 		// The key name ends at the keyword, or at the keyword followed
 		// by _key, -key, _value or -value, so tokenizer: "bert-base" and
@@ -113,8 +115,39 @@ var (
 	pemFooter = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
 	// pemStop ends a key that has no footer. The newline is not part of
 	// the key.
-	pemStop = regexp.MustCompile(`\r?\n[ \t]*\r?\n|\r?\n(?:@@|diff --git |\+\+\+ |--- |commit [0-9a-f]{7,})|"`)
+	armorBlank = regexp.MustCompile(`\r?\n[ \t]*\r?\n`)
+	pemStop    = regexp.MustCompile(`\r?\n[ \t]*\r?\n|\r?\n(?:@@|diff --git |\+\+\+ |--- |commit [0-9a-f]{7,})|"`)
 )
+
+var envRe = regexp.MustCompile(`\b([A-Za-z0-9_-]+)([ \t]*[=:][ \t]*)([^\s"'` + "`" + `#=,;)][^\s"'` + "`" + `#,;)]{7,})`)
+
+// envSpans returns the values of secret-named assignments in b. After a
+// match that does not count, the search resumes at its value, so
+// "not json: DB_PASSWORD=x" still finds DB_PASSWORD.
+func envSpans(b []byte) [][2]int {
+	var out [][2]int
+	pos := 0
+	for pos < len(b) {
+		m := envRe.FindSubmatchIndex(b[pos:])
+		if m == nil {
+			break
+		}
+		for i := range m {
+			if m[i] >= 0 {
+				m[i] += pos
+			}
+		}
+		sep, v := string(b[m[4]:m[5]]), string(b[m[6]:m[7]])
+		ok := sep == "=" || sep != ":" && strings.ContainsAny(v, "0123456789")
+		if ok && secretName(string(b[m[2]:m[3]])) && !placeholder(v) && !callRe.MatchString(v) {
+			out = append(out, [2]int{m[6], m[7]})
+			pos = m[7]
+		} else {
+			pos = m[6]
+		}
+	}
+	return out
+}
 
 // privateKeySpans returns the PEM private keys in b.
 func privateKeySpans(b []byte) [][2]int {
@@ -126,20 +159,27 @@ func privateKeySpans(b []byte) [][2]int {
 			break
 		}
 		start, rest := pos+h[0], pos+h[1]
-		end := len(b)
-		// PGP armor has a blank line between its headers and the key
-		// body, so the blank-line stop starts after it.
-		from := rest
-		if b[rest-1] == '-' && bytes.HasSuffix(b[start:rest], []byte(" BLOCK-----")) {
-			if i := bytes.Index(b[rest:], []byte("\n\n")); i >= 0 {
-				from = rest + i + 2
-			}
+		// A key ends at its footer, looked for before the next header.
+		// Only a key with no footer uses the stop conditions.
+		limit := len(b)
+		if nh := pemHeader.FindIndex(b[rest:]); nh != nil {
+			limit = rest + nh[0]
 		}
-		if st := pemStop.FindIndex(b[from:]); st != nil {
-			end = from + st[0]
-		}
-		if f := pemFooter.FindIndex(b[rest:end]); f != nil {
+		end := limit
+		if f := pemFooter.FindIndex(b[rest:limit]); f != nil {
 			end = rest + f[1]
+		} else {
+			// PGP armor has a blank line between its headers and the key
+			// body, so the blank-line stop starts after it.
+			from := rest
+			if bytes.HasSuffix(b[start:rest], []byte(" BLOCK-----")) {
+				if i := armorBlank.FindIndex(b[rest:limit]); i != nil {
+					from = rest + i[1]
+				}
+			}
+			if st := pemStop.FindIndex(b[from:limit]); st != nil {
+				end = from + st[0]
+			}
 		}
 		out = append(out, [2]int{start, end})
 		pos = end

@@ -16,6 +16,9 @@ func TestStripURIUserinfo(t *testing.T) {
 		"file:///home/me/a@b.html":                                 "file:///home/me/a@b.html",
 		"/home/me/notes.md":                                        "/home/me/notes.md",
 		"https://example.com/a:b@c":                                "https://example.com/a:b@c", // not userinfo
+		"https://u:p@h@evil/x":                                     "https://evil/x",            // @ inside the password
+		"https://example.com/a@b":                                  "https://example.com/a@b",
+		"https://alice@example.com/x":                              "https://alice@example.com/x",
 	} {
 		if got := StripURIUserinfo(in); got != want {
 			t.Errorf("StripURIUserinfo(%q) = %q, want %q", in, got, want)
