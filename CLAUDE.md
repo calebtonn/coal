@@ -100,7 +100,7 @@ export COAL_HOME=$PWD/.sandbox/coal
 
 `make GO=/path/to/go check` runs after `vet` and `build`: gofmt over `cmd`, `internal` and `spec`, `go vet`, the drift tests in `internal/drift`, and the site build into a temporary directory with a byte comparison of the published schema against `spec/intent-manifest.schema.json`. Run it before opening a pull request. CI (`.github/workflows/ci.yml`) runs vet, build, the tests and the demo without the UI step on Ubuntu and macOS, and `make check` on Ubuntu.
 
-Pull request rules: one PR per issue; the docs and the site that describe the behavior change in the same PR, or none describe it; `make check` is green. The template in `.github/pull_request_template.md` asks for each one.
+Pull request rules: one PR per issue; the docs and the site that describe the behavior change in the same PR, or none describe it; `make check` is green. Every PR updates the affected docs or says why none changed. The template in `.github/pull_request_template.md` asks for each one.
 
 When documents disagree, accepted ADRs in `docs/06-DECISIONS.md` win, then `spec/intent-manifest.schema.json`, then `docs/02-SPEC.md` and `docs/04-INTENT-MANIFEST.md`, then `site/index.html`, then `README.md` and `docs/05-MVP-TASKS.md`, then the code; `docs/07-DRIFT.md` has the full order, how to read a failing check, and the procedure for changing the vision on purpose.
 
