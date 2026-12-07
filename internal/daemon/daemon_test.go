@@ -24,6 +24,7 @@ import (
 	"github.com/calebtonn/coal/internal/app"
 	"github.com/calebtonn/coal/internal/index"
 	"github.com/calebtonn/coal/internal/manifest"
+	"github.com/calebtonn/coal/internal/marker"
 	"github.com/calebtonn/coal/internal/store"
 )
 
@@ -237,6 +238,9 @@ func TestArtifacts(t *testing.T) {
 		m.Contexts = []manifest.Context{{Kind: "path", Key: proj}}
 		return nil
 	}, store.Op{Tool: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := marker.Write(proj, m.ID); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(proj, "notes.md")

@@ -31,9 +31,29 @@ type ArtifactInput struct {
 	Content                []byte
 	URI, Title, Type, MIME string
 	Producer               manifest.Provenance
-	// Confine limits Path to the manifest's project directories (#58). The
-	// MCP server and the daemon set it; the CLI and the hooks do not.
-	Confine bool
+	// Unconfined lets Path name a file anywhere that is not a sensitive
+	// location. The zero value is confined (#58): Path must lie inside a
+	// folder where COAL already has a verified .coal marker, see
+	// verifiedRoots. Only callers that run as the user with their own
+	// containment set it: coal add, the hook capture, the importer.
+	Unconfined bool
+}
+
+// ErrBadPath marks a path registration that fails because of the path
+// itself: outside the folders where COAL is in use, missing, or not a
+// regular file. The daemon answers it with 400.
+var ErrBadPath = errors.New("bad path")
+
+// badPath wraps ErrBadPath without adding words to the message, which a
+// person or model reads as is.
+type badPath string
+
+func (e badPath) Error() string        { return string(e) }
+func (e badPath) Is(target error) bool { return target == ErrBadPath }
+
+// errConfined is what a person or model sees when a path is refused.
+func errConfined(p string) error {
+	return badPath("path " + p + " is not inside a folder where COAL is in use; send the content inline, or ask the user to run coal add --artifact from a terminal")
 }
 
 // fileTypes lists the extensions COAL classifies, each with its artifact
@@ -227,7 +247,7 @@ const changedWhileReading = "sensitive location: changed while reading"
 // The order matters: the path as given is checked first, so a sensitive
 // path is refused without touching the file system; then symlinks are
 // resolved and the result is checked again, and confined to the
-// manifest's project directories when in.Confine is set. The file is then
+// folders with a verified marker unless in.Unconfined is set. The file is then
 // opened once, without following a final symlink, and everything after
 // that works on the open descriptor, so a swap after the checks cannot
 // change what is read (#64).
@@ -245,30 +265,39 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 	if note := s.sensitiveLocation(abs); note != "" {
 		return refuse(note, abs)
 	}
+	// The confinement check runs on the spelled path before any symlink is
+	// resolved, so a path outside the marked folders learns nothing about
+	// what exists there.
+	var roots verifiedRoots
+	if !in.Unconfined {
+		roots = s.verifiedRoots(manifestID)
+		if !roots.hasSpelled(abs) {
+			return pb, errConfined(in.Path)
+		}
+	}
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return pb, badPath(in.Path + " does not exist")
+		}
 		return pb, err
 	}
 	pb.realName = filepath.Base(real)
 	if note := s.sensitiveLocation(real); note != "" {
 		return refuse(note, real)
 	}
-	var roots []string
-	if in.Confine {
-		m, err := s.Get(manifestID)
-		if err != nil {
-			return pb, err
-		}
-		if roots = projectRoots(m); !inRoots(real, roots) {
-			return pb, fmt.Errorf("path %s is outside this manifest's project directories; register it with coal add from a terminal or send inline content", in.Path)
-		}
+	if !in.Unconfined && !roots.hasReal(real) {
+		return pb, errConfined(in.Path)
 	}
 	st, err := os.Stat(real)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return pb, badPath(in.Path + " does not exist")
+		}
 		return pb, err
 	}
 	if !st.Mode().IsRegular() {
-		return pb, fmt.Errorf("%s is not a regular file", in.Path)
+		return pb, badPath(in.Path + " is not a regular file")
 	}
 	if afterPathCheck != nil {
 		afterPathCheck()
@@ -295,9 +324,19 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 	// there the open and SameFile checks are what is left.
 	if runtime.GOOS == "linux" {
 		got, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd())))
-		if err != nil || s.sensitiveLocation(got) != "" || (in.Confine && !inRoots(got, roots)) {
+		if err != nil || s.sensitiveLocation(got) != "" || (!in.Unconfined && !roots.hasReal(got)) {
 			return refuse(changedWhileReading, real)
 		}
+	}
+	// A file with more than one hard link may be a second name for a
+	// credentials file or for COAL's own data: a link made inside a
+	// project to ~/.ssh/config looks like a project file to every path
+	// check above, and a descriptor cannot say where its other names are.
+	// So such a file is never copied. The trade-off is that a legitimate
+	// hard-linked file (some package managers and backup tools make them)
+	// is recorded as skipped; the user can register a copy instead.
+	if sys, ok := fst.Sys().(*syscall.Stat_t); ok && uint64(sys.Nlink) > 1 {
+		return refuse("hard-linked file", real)
 	}
 	if fst.Size() > MaxBody {
 		pb.skipped, pb.skipSource = "too large", f
@@ -315,22 +354,57 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 	return pb, nil
 }
 
-// projectRoots returns the resolved directories of m's path contexts. A
-// root that is too broad to anchor an intent (marker.Unanchored: the file
-// system root, the home directory or a parent of it) does not count.
-func projectRoots(m *manifest.Manifest) []string {
-	var roots []string
+// verifiedRoots holds the folders a confined path registration may use:
+// each is a directory with a verified .coal marker (marker.FindVerified),
+// in its resolved form and in the spellings of the manifest's context.
+type verifiedRoots struct{ real, spelled []string }
+
+func (v verifiedRoots) hasReal(p string) bool    { return inRoots(p, v.real) }
+func (v verifiedRoots) hasSpelled(p string) bool { return inRoots(p, v.spelled) || inRoots(p, v.real) }
+
+// verifiedRoots finds, for each path context of manifest id, the nearest
+// verified marker at or above it. A manifest's own contexts authorize
+// nothing: any MCP client can record a context with any cwd. What counts
+// is a marker file the store knows (a regular file you own, naming a
+// manifest in this store, in a folder that is not the root, your home, a
+// parent of it, or the data dir). No marker means no roots, and every
+// path registration is refused.
+func (s *Store) verifiedRoots(id string) verifiedRoots {
+	var v verifiedRoots
+	m, err := s.Get(id)
+	if err != nil {
+		return v
+	}
+	known := func(x string) bool { _, err := s.Get(x); return err == nil }
+	data := dirForms(func() (string, error) { return filepath.Abs(s.dir) })
 	for _, c := range m.Contexts {
 		if c.Kind != marker.KindPath || !filepath.IsAbs(c.Key) || marker.Unanchored(c.Key) {
 			continue
 		}
-		r := filepath.Clean(c.Key)
-		if x, err := filepath.EvalSymlinks(r); err == nil {
-			r = x
+		d, ok := marker.FindVerified(c.Key, known)
+		if !ok || marker.Unanchored(d) {
+			continue
 		}
-		roots = append(roots, r)
+		bad := false
+		for _, dd := range data {
+			bad = bad || under(d, dd) || under(dd, d)
+		}
+		if bad {
+			continue
+		}
+		v.real = append(v.real, d)
+		// The context key and its parents that resolve to d are the same
+		// folder as spelled, for example /var against /private/var.
+		for k := filepath.Clean(c.Key); ; k = filepath.Dir(k) {
+			if r, err := filepath.EvalSymlinks(k); err == nil && r == d {
+				v.spelled = append(v.spelled, k)
+			}
+			if k == filepath.Dir(k) {
+				break
+			}
+		}
 	}
-	return roots
+	return v
 }
 
 func inRoots(p string, roots []string) bool {

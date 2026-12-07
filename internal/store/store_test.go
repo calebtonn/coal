@@ -92,7 +92,7 @@ func TestSameURIVersions(t *testing.T) {
 	// The second write names the same file through another spelling of its uri.
 	for i, body := range []string{"<h1>v1</h1>", "<h1>v2</h1>", "<h1>v2</h1>"} {
 		must(t, os.WriteFile(p, []byte(body), 0o600))
-		in := ArtifactInput{Path: p}
+		in := ArtifactInput{Path: p, Unconfined: true}
 		if i == 1 {
 			in.URI = "FILE://" + p + "/" // upper-case scheme, raw space, trailing slash
 		}
@@ -131,7 +131,7 @@ func TestSecretsSkipped(t *testing.T) {
 	for name, body := range files {
 		p := filepath.Join(dir, name)
 		must(t, os.WriteFile(p, []byte(body), 0o600))
-		a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: p}, Op{})
+		a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: p, Unconfined: true}, Op{})
 		must(t, err)
 		real := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body)))
 		if !strings.HasPrefix(a.Skipped, "possible secret: ") || a.Versions[0].Skipped != a.Skipped ||

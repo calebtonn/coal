@@ -50,7 +50,7 @@ func (s *server) addTools(srv *mcp.Server) {
 		"If you wrote the summary yourself, leave summaryFromUser false. Put your own description of the goal in goal. " +
 		"Returns the new manifest id and rev. Register files with coal_register_artifact and record progress with coal_update_state."}, s.recordIntent)
 	mcp.AddTool(srv, &mcp.Tool{Name: "coal_register_artifact", Description: "Attach something the user made to a manifest: a file by absolute path, or inline content. " +
-		"A path must lie inside one of the manifest's project directories, or the call fails; to attach a file from elsewhere, send it as inline content or ask the user to run coal add --artifact. " +
+		"A path must lie inside a folder where COAL is in use (one that holds a COAL .coal marker), or the call fails; for a file from anywhere else, send it as inline content or ask the user to run coal add --artifact. " +
 		"The COAL data directory and credential directories are never read. " +
 		"Registering the same path or uri again adds a new version instead of a second artifact. " +
 		"The body is copied into the local COAL store; files that look like secrets are recorded without a copy. " +
@@ -301,7 +301,7 @@ func (s *server) recordIntent(_ context.Context, req *mcp.CallToolRequest, in Re
 // RegisterInput is the coal_register_artifact input.
 type RegisterInput struct {
 	ManifestID string  `json:"manifestId" jsonschema:"manifest id or unique prefix"`
-	Path       string  `json:"path,omitempty" jsonschema:"absolute path to a regular file inside one of the manifest's project directories; set path or content"`
+	Path       string  `json:"path,omitempty" jsonschema:"absolute path to a regular file inside a folder where COAL is in use, else send inline content; set path or content"`
 	Content    *string `json:"content,omitempty" jsonschema:"inline text content; set path or content"`
 	Title      string  `json:"title,omitempty" jsonschema:"display title; defaults to the file name"`
 	Type       string  `json:"type,omitempty" jsonschema:"html, code, doc, data, image or other; guessed when empty"`
@@ -336,16 +336,11 @@ func (s *server) registerArtifact(_ context.Context, req *mcp.CallToolRequest, i
 	if uri != "" {
 		uri = store.CanonicalURI(uri)
 	}
-	ai := store.ArtifactInput{Path: in.Path, Confine: true, URI: uri, Title: in.Title, Type: in.Type, MIME: in.MIME,
+	ai := store.ArtifactInput{Path: in.Path, URI: uri, Title: in.Title, Type: in.Type, MIME: in.MIME,
 		Producer: manifest.Provenance{Tool: clientName(req), CapturedBy: capturedBy}}
 	if in.Path != "" {
 		if !filepath.IsAbs(in.Path) {
 			return fail(errors.New("path must be absolute"))
-		}
-		if fi, err := os.Stat(in.Path); err != nil {
-			return fail(err)
-		} else if !fi.Mode().IsRegular() {
-			return fail(fmt.Errorf("%s is not a regular file", in.Path))
 		}
 	} else {
 		ai.Content = []byte(*in.Content)

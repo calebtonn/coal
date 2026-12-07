@@ -15,7 +15,7 @@ func register(t *testing.T, s *Store, id, dir, name, body string) string {
 	p := filepath.Join(dir, name)
 	must(t, os.MkdirAll(filepath.Dir(p), 0o700))
 	must(t, os.WriteFile(p, []byte(body), 0o600))
-	a, err := s.RegisterArtifact(id, ArtifactInput{Path: p}, Op{})
+	a, err := s.RegisterArtifact(id, ArtifactInput{Path: p, Unconfined: true}, Op{})
 	must(t, err)
 	return a.Skipped
 }
@@ -188,7 +188,7 @@ func TestSymlinksAndSensitiveDirs(t *testing.T) {
 	// An innocent link name pointing at .env is caught by the target's name.
 	must(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("X=1"), 0o600))
 	must(t, os.Symlink(filepath.Join(dir, ".env"), filepath.Join(dir, "notes.txt")))
-	a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: filepath.Join(dir, "notes.txt")}, Op{})
+	a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: filepath.Join(dir, "notes.txt"), Unconfined: true}, Op{})
 	must(t, err)
 	if !strings.Contains(a.Skipped, "matches .env") || !strings.HasSuffix(a.URI, "/notes.txt") {
 		t.Errorf("link to .env: %+v", a)
@@ -199,7 +199,7 @@ func TestSymlinksAndSensitiveDirs(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte("Host x"), 0o600))
 	must(t, os.Symlink(filepath.Join(home, ".ssh", "config"), filepath.Join(dir, "readme.md")))
 	for _, p := range []string{filepath.Join(home, ".ssh", "config"), filepath.Join(dir, "readme.md")} {
-		a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: p}, Op{})
+		a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: p, Unconfined: true}, Op{})
 		must(t, err)
 		if a.Skipped != "sensitive location: ~/.ssh" || a.Size != nil {
 			t.Errorf("%s: %+v", p, a)
@@ -211,7 +211,7 @@ func TestSymlinksAndSensitiveDirs(t *testing.T) {
 			t.Errorf("~/%s: %q", d, got)
 		}
 	}
-	a, err = s.RegisterArtifact(m.ID, ArtifactInput{Path: "/etc/hosts"}, Op{})
+	a, err = s.RegisterArtifact(m.ID, ArtifactInput{Path: "/etc/hosts", Unconfined: true}, Op{})
 	must(t, err)
 	if a.Skipped != "sensitive location: /etc" {
 		t.Errorf("/etc: %+v", a)

@@ -41,8 +41,13 @@ var (
 		"Library/Keychains", "Library/Cookies", "Library/Application Support/Firefox",
 		"Library/Application Support/Google/Chrome", "Library/Application Support/Chromium",
 		"Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
-		"Library/Safari", "Library/Containers/com.apple.Safari", "Library/Messages", "Library/Mail",
-		"Library/Application Support/com.apple.TCC"}
+		"Library/Safari", "Library/Messages", "Library/Mail",
+		"Library/Application Support/com.apple.TCC",
+		"Library/Application Support/1Password", "Library/Application Support/Arc",
+		"Library/Application Support/Vivaldi", "Library/Application Support/com.operasoftware.Opera",
+		"Library/Application Support/Slack", "Library/Application Support/Signal",
+		"Library/Application Support/Discord", "Library/Group Containers", "Library/Containers",
+		"Library/Accounts", ".config/op", ".config/gcloud", ".azure"}
 	sensitiveRoots = []string{"/etc", "/proc", "/sys", "/private/etc", "/private/var/db", "/Library/Keychains"}
 )
 
@@ -123,6 +128,7 @@ func (s *Store) sensitiveLocation(paths ...string) string {
 	homes := dirForms(os.UserHomeDir)
 	data := dirForms(func() (string, error) { return filepath.Abs(s.dir) })
 	for _, p := range paths {
+		p = stripFirmlink(p)
 		for _, d := range data {
 			if underFold(p, d) {
 				return "sensitive location: COAL data dir"
@@ -142,6 +148,23 @@ func (s *Store) sensitiveLocation(paths ...string) string {
 		}
 	}
 	return ""
+}
+
+// stripFirmlink drops a leading /System/Volumes/Data component. On macOS
+// /System/Volumes/Data/Users/x is the same place as /Users/x, and
+// EvalSymlinks does not resolve it because it is a firmlink, not a link.
+// Whole components only: /System/Volumes/Database is left alone.
+func stripFirmlink(p string) string {
+	const fl = "/System/Volumes/Data"
+	if len(p) >= len(fl) && strings.EqualFold(p[:len(fl)], fl) {
+		if len(p) == len(fl) {
+			return "/"
+		}
+		if p[len(fl)] == '/' {
+			return p[len(fl):]
+		}
+	}
+	return p
 }
 
 // dirForms returns the directory get reports and, when it differs, its

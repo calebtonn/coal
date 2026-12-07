@@ -13,6 +13,7 @@ import (
 
 	"github.com/calebtonn/coal/internal/app"
 	"github.com/calebtonn/coal/internal/manifest"
+	"github.com/calebtonn/coal/internal/marker"
 	"github.com/calebtonn/coal/internal/store"
 )
 
@@ -43,11 +44,15 @@ func setup(t *testing.T) *fixture {
 	if err := a.Create(m, store.Op{Tool: "test"}); err != nil {
 		t.Fatal(err)
 	}
+	// COAL's own marker, so the project is a folder where COAL is in use.
+	if err := marker.Write(proj, m.ID); err != nil {
+		t.Fatal(err)
+	}
 	html := filepath.Join(proj, "budget.html")
 	if err := os.WriteFile(html, []byte(page1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	art, err := a.RegisterArtifact(m.ID, store.ArtifactInput{Path: html}, store.Op{Tool: "test"})
+	art, err := a.RegisterArtifact(m.ID, store.ArtifactInput{Path: html, Unconfined: true}, store.Op{Tool: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

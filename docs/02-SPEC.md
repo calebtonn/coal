@@ -122,7 +122,7 @@ Tools exposed:
 | `coal_get` | `id` | Full manifest, including `rev` |
 | `coal_read_artifact` | `id`; pick the artifact by `artifactIndex` (0-based, default 0) or `uri`; optional `version` (0-based index into `versions[]`, oldest first, default the latest) | `manifestId`, `artifactIndex`, `title`, `uri`, `mime`, `hash`, `size`, `version`, `versionCount`, then `text` (capped at 200,000 characters, with `truncated`) or a `file://` `path` for binary content; a body with a NUL byte in its first 8 KiB counts as binary whatever its `mime`; a skipped version returns `skipped` and no content |
 | `coal_record_intent` | `summary`, `summaryFromUser` (true only when `summary` is the user's own words); optional `goal`, `tags`, `cwd` (absolute, becomes a `path` context), `tool`, `model`, `sessionRef` | `{id, rev, source}` |
-| `coal_register_artifact` | `manifestId`; `path` (absolute, inside one of the manifest's `path` contexts) or `content`; optional `title`, `type`, `mime`, `uri` (identity for inline content; the same uri again adds a version) | `{manifestId, artifactIndex, artifact, latestHash, versionCount}` |
+| `coal_register_artifact` | `manifestId`; `path` (absolute, inside a folder where COAL is in use, meaning one with its own verified `.coal` marker) or `content`; optional `title`, `type`, `mime`, `uri` (identity for inline content; the same uri again adds a version) | `{manifestId, artifactIndex, artifact, latestHash, versionCount}` |
 | `coal_update_state` | `id`; optional `nextStep`, `openQuestions`, `summary`, `goal`, `status`, `rev` | Updated manifest. A `rev` that no longer matches returns a tool error with the current rev and state, and writes nothing. `intent.summary` cannot be changed here |
 
 Resources exposed:

@@ -66,6 +66,8 @@ func (s *server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusRequestEntityTooLarge, "request body is too large")
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, store.ErrBadPath):
+		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		if s.logger != nil {
 			s.logger.Printf("error: %v", err)
@@ -391,7 +393,7 @@ func (s *server) addArtifact(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	in := store.ArtifactInput{Confine: true, Title: req.Title, Type: req.Type, MIME: req.MIME, Producer: manifest.Provenance{Tool: producer}}
+	in := store.ArtifactInput{Title: req.Title, Type: req.Type, MIME: req.MIME, Producer: manifest.Provenance{Tool: producer}}
 	switch {
 	case (req.Path == "") == (req.Content == nil):
 		err = badRequest("give either path or content")
@@ -401,8 +403,6 @@ func (s *server) addArtifact(w http.ResponseWriter, r *http.Request) {
 		in.Path = req.Path
 		if !filepath.IsAbs(req.Path) {
 			err = badRequest("path must be absolute")
-		} else if st, serr := os.Stat(req.Path); serr != nil || !st.Mode().IsRegular() {
-			err = badRequest("path %s is not a regular file", req.Path)
 		}
 	case strings.TrimSpace(req.Title) == "":
 		err = badRequest("title is required with content")

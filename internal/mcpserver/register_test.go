@@ -55,7 +55,7 @@ func TestRegisterPathConfinement(t *testing.T) {
 	before := artifactBodies(t, f)
 	for _, p := range []string{bashrc, outside, sib, link} {
 		res := f.call("coal_register_artifact", map[string]any{"manifestId": f.id, "path": p}, nil)
-		if !res.IsError || !strings.Contains(resText(res), "outside this manifest's project directories") {
+		if !res.IsError || !strings.Contains(resText(res), "is not inside a folder where COAL is in use; send the content inline, or ask the user to run coal add --artifact from a terminal") {
 			t.Errorf("%s: %v %s", p, res.IsError, resText(res))
 		}
 	}

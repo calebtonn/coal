@@ -179,7 +179,7 @@ func Accept(a *app.App, plan *Plan, markers bool) error {
 		}
 		p.Created = m.ID
 		for _, f := range p.Artifacts {
-			if _, err := a.RegisterArtifact(m.ID, store.ArtifactInput{Path: f, Producer: prov}, op); err != nil {
+			if _, err := a.RegisterArtifact(m.ID, store.ArtifactInput{Path: f, Unconfined: true, Producer: prov}, op); err != nil {
 				a.Store.Log("import: %s on %s: %v", f, m.ID, err)
 			}
 		}

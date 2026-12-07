@@ -13,7 +13,7 @@ import (
 // reg registers path p and returns the artifact; the call must not fail.
 func reg(t *testing.T, s *Store, id, p string) *manifest.Artifact {
 	t.Helper()
-	a, err := s.RegisterArtifact(id, ArtifactInput{Path: p}, Op{})
+	a, err := s.RegisterArtifact(id, ArtifactInput{Path: p, Unconfined: true}, Op{})
 	must(t, err)
 	return a
 }
@@ -63,7 +63,12 @@ func TestSensitiveMacOSLibraryDirs(t *testing.T) {
 	for _, d := range []string{"Library/Keychains", "Library/Cookies", "Library/Application Support/Firefox",
 		"Library/Application Support/Google/Chrome", "Library/Application Support/Chromium",
 		"Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
-		"Library/Safari", "Library/Containers/com.apple.Safari", "Library/Messages", "Library/Mail",
+		"Library/Safari", "Library/Containers", "Library/Group Containers", "Library/Accounts",
+		"Library/Application Support/1Password", "Library/Application Support/Arc",
+		"Library/Application Support/Vivaldi", "Library/Application Support/com.operasoftware.Opera",
+		"Library/Application Support/Slack", "Library/Application Support/Signal",
+		"Library/Application Support/Discord", ".config/op", ".config/gcloud", ".azure",
+		"Library/Messages", "Library/Mail",
 		"Library/Application Support/com.apple.TCC", ".config/microsoft-edge"} {
 		if got := register(t, s, m.ID, filepath.Join(home, d), "Default/data.txt", "x"); got != "sensitive location: ~/"+d {
 			t.Errorf("~/%s: %q", d, got)
@@ -120,7 +125,7 @@ func TestSensitiveBeforeResolving(t *testing.T) {
 		}
 	}
 	// An ordinary missing file is still an error.
-	if _, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: filepath.Join(home, "nope.txt")}, Op{}); err == nil {
+	if _, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: filepath.Join(home, "nope.txt"), Unconfined: true}, Op{}); err == nil {
 		t.Error("missing file registered")
 	}
 	if runtime.GOOS == "linux" {
@@ -172,75 +177,6 @@ func TestDataDirIsSensitive(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(sib, "a.txt"), []byte("hi"), 0o600))
 	if a := reg(t, s, m.ID, filepath.Join(sib, "a.txt")); a.Skipped != "" {
 		t.Errorf("sibling refused: %+v", a)
-	}
-}
-
-func confineSetup(t *testing.T, ctxs ...manifest.Context) (*Store, *manifest.Manifest) {
-	t.Helper()
-	s, m := setup(t)
-	_, err := s.Update(m.ID, 0, func(m *manifest.Manifest) error { m.Contexts = ctxs; return nil }, Op{})
-	must(t, err)
-	return s, m
-}
-
-func confined(s *Store, id, p string) error {
-	_, err := s.RegisterArtifact(id, ArtifactInput{Path: p, Confine: true}, Op{})
-	return err
-}
-
-func TestConfine(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	proj := filepath.Join(home, "proj")
-	must(t, os.MkdirAll(proj, 0o700))
-	page := filepath.Join(proj, "a.html")
-	must(t, os.WriteFile(page, []byte("<p>a</p>"), 0o600))
-	bashrc := filepath.Join(home, ".bashrc")
-	must(t, os.WriteFile(bashrc, []byte("alias a=b"), 0o600))
-	sib := filepath.Join(home, "proj2")
-	must(t, os.MkdirAll(sib, 0o700))
-	must(t, os.WriteFile(filepath.Join(sib, "a.html"), []byte("<p>b</p>"), 0o600))
-
-	s, m := confineSetup(t, manifest.Context{Kind: "path", Key: proj})
-	if err := confined(s, m.ID, page); err != nil {
-		t.Errorf("in project: %v", err)
-	}
-	for _, p := range []string{bashrc, filepath.Join(sib, "a.html")} {
-		if err := confined(s, m.ID, p); err == nil || !strings.Contains(err.Error(), "outside this manifest's project directories") {
-			t.Errorf("%s: %v", p, err)
-		}
-	}
-	// Without Confine the same file registers.
-	if a := reg(t, s, m.ID, bashrc); a.Skipped != "" {
-		t.Errorf("unconfined: %+v", a)
-	}
-
-	// No path context, or only contexts too broad to count: refused.
-	for name, ctxs := range map[string][]manifest.Context{
-		"none":  nil,
-		"url":   {{Kind: "url", Key: proj}},
-		"home":  {{Kind: "path", Key: home}},
-		"slash": {{Kind: "path", Key: "/"}},
-		"above": {{Kind: "path", Key: filepath.Dir(home)}},
-		"rel":   {{Kind: "path", Key: "proj"}},
-	} {
-		s2, m2 := confineSetup(t, ctxs...)
-		if err := confined(s2, m2.ID, page); err == nil {
-			t.Errorf("%s: registered", name)
-		}
-	}
-	// A context root reached through a symlink still confines.
-	link := filepath.Join(t.TempDir(), "link")
-	must(t, os.Symlink(proj, link))
-	s3, m3 := confineSetup(t, manifest.Context{Kind: "path", Key: link})
-	if err := confined(s3, m3.ID, page); err != nil {
-		t.Errorf("linked root: %v", err)
-	}
-	// The sensitive list still applies: a skip, not an error.
-	s4, m4 := confineSetup(t, manifest.Context{Kind: "path", Key: proj})
-	must(t, os.MkdirAll(filepath.Join(proj, ".ssh"), 0o700))
-	if a := reg(t, s4, m4.ID, filepath.Join(home, ".ssh", "id")); !strings.HasPrefix(a.Skipped, "sensitive") {
-		t.Errorf("%+v", a)
 	}
 }
 
@@ -304,11 +240,12 @@ func TestSwapAfterCheck(t *testing.T) {
 			return nil
 		}, Op{})
 		must(t, err)
+		markProject(t, proj, m.ID)
 		afterPathCheck = func() {
 			must(t, os.Rename(filepath.Join(proj, "d"), filepath.Join(proj, "d.old")))
 			must(t, os.Symlink(other, filepath.Join(proj, "d")))
 		}
-		a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: filepath.Join(proj, "d", "a.txt"), Confine: true}, Op{})
+		a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: filepath.Join(proj, "d", "a.txt")}, Op{})
 		must(t, err)
 		if a.Skipped == "" || a.Size != nil {
 			t.Errorf("%+v", a)
