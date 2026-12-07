@@ -44,6 +44,7 @@ expect_fail() { # expect_fail <label> <env assignments...>
 }
 neg="$tmp/neg-bin"
 expect_fail "http:// to a remote host" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE=http://example.com/x
+expect_fail "loopback http without a port" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE=http://127.0.0.1/x
 expect_fail "user@host trick" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE=http://localhost:80@example.com/x
 expect_fail "ftp://" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE=ftp://example.com/x
 expect_fail "missing directory" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE="$tmp/nope"
@@ -71,6 +72,37 @@ else
 	echo "no python3 http server; skipping the loopback http check"
 fi
 kill "$(cat "$tmp/http.pid" 2>/dev/null)" 2>/dev/null || true
+
+step "installer refuses a loopback http redirect to another host"
+python3 -c 'import http.server, sys
+from pathlib import Path
+d = Path(sys.argv[1])
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", "http://example.com" + self.path)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+(d / "redir.port").write_text(str(s.server_address[1]))
+s.handle_request()
+' "$tmp" &
+echo $! >"$tmp/redir.pid"
+i=0
+rport=
+while [ -z "$rport" ] && [ $i -lt 50 ]; do
+	[ -f "$tmp/redir.port" ] && rport=$(cat "$tmp/redir.port")
+	i=$((i + 1))
+	[ -n "$rport" ] || sleep 0.1
+done
+if [ -n "$rport" ]; then
+	expect_fail "loopback http redirect to another host" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE="http://127.0.0.1:$rport"
+else
+	echo "no python3 redirect server; skipping the loopback redirect check"
+fi
+kill "$(cat "$tmp/redir.pid" 2>/dev/null)" 2>/dev/null || true
+wait "$(cat "$tmp/redir.pid" 2>/dev/null)" 2>/dev/null || true
 
 step "install: curl | sh equivalent"
 COAL_DOWNLOAD_BASE=$artifacts sh "$repo/scripts/install.sh"

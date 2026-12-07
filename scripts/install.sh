@@ -40,7 +40,7 @@ get() { curl --proto '=https' --tlsv1.2 --proto-redir '=https' -fsSL "$@"; }
 fetch() {
 	case "$base" in
 	https://*) get "$base/$1" -o "$2" || die "download failed: $base/$1" ;;
-	http://*) curl --proto '=http' --noproxy '*' -fsSL "$base/$1" -o "$2" || die "download failed: $base/$1" ;;
+	http://*) curl --proto '=http' --noproxy '*' --max-redirs 0 -fsSL "$base/$1" -o "$2" || die "download failed: $base/$1" ;;
 	file://*) cp "${base#file://}/$1" "$2" || die "cannot read ${base#file://}/$1" ;;
 	*) cp "$base/$1" "$2" || die "cannot read $base/$1" ;;
 	esac
@@ -121,8 +121,13 @@ main() {
 			*@*) die "COAL_DOWNLOAD_BASE has user information in its host; refusing: $base" ;;
 			esac
 			case "$authority" in
-			127.0.0.1 | 127.0.0.1:* | localhost | localhost:* | "[::1]" | "[::1]":*) ;;
-			*) die "COAL_DOWNLOAD_BASE may use http:// only for 127.0.0.1, localhost or [::1]; use https://: $base" ;;
+			127.0.0.1:*) port=${authority#127.0.0.1:} ;;
+			localhost:*) port=${authority#localhost:} ;;
+			"[::1]":*) port=${authority#"[::1]":} ;;
+			*) die "COAL_DOWNLOAD_BASE may use http:// only for 127.0.0.1, localhost or [::1], with a numeric port; use https://: $base" ;;
+			esac
+			case "$port" in
+			"" | *[!0-9]*) die "COAL_DOWNLOAD_BASE http:// URL must include a numeric port: $base" ;;
 			esac
 			;;
 		*) [ -d "$base" ] || die "COAL_DOWNLOAD_BASE must be an https:// URL, a file:// URL, an existing directory, or a loopback http:// URL: $base" ;;
@@ -146,7 +151,8 @@ main() {
 	base=${base%/}
 
 	work=$(mktemp -d "${TMPDIR:-/tmp}/coal-install.XXXXXX") || die "could not create a temporary directory"
-	trap 'rm -rf "$work"' EXIT
+	install_tmp=
+	trap 'rm -rf "$work"; [ -n "$install_tmp" ] && rm -f "$install_tmp"' EXIT
 	trap 'exit 1' HUP INT TERM
 
 	say "Installing coal for $os/$arch"
@@ -186,11 +192,13 @@ failing, please report it at https://github.com/$repo/issues"
 	# Absolute, so the PATH advice below works from any directory.
 	dir=$(cd "$dir" && pwd) || die "cannot enter $dir"
 	# Copy beside the target, then rename, so a running coal is never overwritten in place.
-	tmp=$(mktemp "$dir/.coal.XXXXXX") || die "cannot write to $dir; set COAL_INSTALL_DIR to a directory you can write to"
-	if ! { cp "$work/x/coal" "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$dir/coal"; }; then
-		rm -f "$tmp"
+	install_tmp=$(mktemp "$dir/.coal.XXXXXX") || die "cannot write to $dir; set COAL_INSTALL_DIR to a directory you can write to"
+	if ! { cp "$work/x/coal" "$install_tmp" && chmod 755 "$install_tmp" && mv -f "$install_tmp" "$dir/coal"; }; then
+		rm -f "$install_tmp"
+		install_tmp=
 		die "could not install to $dir/coal"
 	fi
+	install_tmp=
 
 	say "Installed $("$dir/coal" version) to $dir/coal"
 

@@ -16,7 +16,8 @@ All notable changes to COAL are recorded here. The format follows [Keep a Change
 - The README starts with the install command and a quickstart; building from source is a section for contributors.
 - `coal adapter install` and `uninstall` recognize COAL's hooks by their command (`[ENV=v] <program named coal> hook <event>`, with the event of the hook group it sits in), not by a marker, because Claude Code strips unknown keys from hooks (anthropics/claude-code#88113). Hooks written by an older path of this binary, or by a coal that no longer exists, are replaced; a different coal that exists is kept and a warning says how to remove it. Hook commands end with `# coal-managed`, and handlers carry `"_coal": true`, as hints only (#61).
 - Hook and MCP paths are no longer symlink-resolved; the `coal` on `PATH` is used when it is the running binary.
-- The install command is `curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases/latest/download/install.sh | sh`. `install.sh` is a release asset, runs inside `main`, downloads over https only (plain http only to loopback), validates `COAL_VERSION`, and verifies build attestations with `gh` when it is logged in. The release workflow refuses a tag that is not on `main` and runs `make check` first.
+- `coal hook` ignores a trailing `#` comment in its arguments, so `# coal-managed` still works if the hook is not run through a shell.
+- The install command is `curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases/latest/download/install.sh | sh`. `install.sh` is a release asset, runs inside `main`, downloads over https only (plain http only to loopback, with a numeric port and no redirects), validates `COAL_VERSION`, and verifies build attestations with `gh` when it is logged in. The release workflow refuses a tag that is not on `main` and runs `make check` first.
 
 ### Fixed
 

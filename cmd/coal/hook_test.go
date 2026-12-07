@@ -150,6 +150,22 @@ func TestHookNeverFails(t *testing.T) {
 	}
 }
 
+func TestHookIgnoresTrailingHashComment(t *testing.T) {
+	home := t.TempDir()
+	// A trailing "# comment" may arrive as argv when the hook is not
+	// run through a shell (Security L8).
+	hookRun(t, home, "{}", "hook", "stop", "#", "coal-managed")
+	var out bytes.Buffer
+	root := rootCmd()
+	root.SetIn(strings.NewReader("{}"))
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"--home", home, "hook", "#", "coal-managed"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("hook with only a comment should be rejected")
+	}
+}
+
 func TestAdapterRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	settings := filepath.Join(dir, "settings.json")
