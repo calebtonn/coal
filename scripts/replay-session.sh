@@ -18,7 +18,7 @@ export COAL_HOME="${COAL_HOME:-$sandbox/coal}"
 project="${PROJECT:-$sandbox/projects/budget}"
 in_sandbox_or_die COAL_HOME "$COAL_HOME"
 in_sandbox_or_die PROJECT "$project"
-project=$(realpath -m -- "$project")
+project=$(abspath "$project")
 
 [ -x "$coal" ] || { echo "build first: make build" >&2; exit 1; }
 
@@ -47,10 +47,10 @@ HTML
 
 send() { # send <hook> <payload file>
 	local start end
-	start=$(date +%s%N)
+	start=$(now_ms)
 	sed "s#/PROJECT/budget#$project#g" "$payloads/$2" | "$coal" hook "$1"
-	end=$(date +%s%N)
-	printf 'hook %-20s %4d ms\n' "$1" $(((end - start) / 1000000)) >&2
+	end=$(now_ms)
+	printf 'hook %-20s %4d ms\n' "$1" $((end - start)) >&2
 }
 
 echo "== replaying session 1 in $project" >&2

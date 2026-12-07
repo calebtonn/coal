@@ -16,6 +16,8 @@ The demo script needs a source build (Go 1.27 and the tools in `CLAUDE.md`). To 
 
 ## Run it
 
+Prerequisites: Go 1.27 on `PATH` (the Makefile finds it there; set `GO=/path/to/go` if it is elsewhere) and git to build, and `jq`, `curl` and `python3` for the demo scripts. The scripts run on a stock Mac as they come: Apple's `/bin/bash` 3.2 and the BSD tools. You do not need Homebrew bash or GNU coreutils. Bun and the sibling `web-framework` checkout are needed only for the UI build (#26).
+
 ```
 scripts/demo.sh        # or: make demo
 ```

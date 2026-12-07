@@ -1,14 +1,16 @@
+# shellcheck shell=bash
 # Sourced by the scripts in this directory. in_sandbox_or_die NAME PATH
 # refuses PATH unless it lies inside the repo's .sandbox/, so a script
 # can never point at ~/.coal or a real project by accident. Set
 # COAL_ALLOW_OUTSIDE_SANDBOX=1 to allow it on purpose.
+. "$(dirname "${BASH_SOURCE[0]}")/portable.sh"
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 sandbox="$repo/.sandbox"
 
 inside_sandbox() {
 	local p
-	p=$(realpath -m -- "$1")
-	case "$p" in "$(realpath -m -- "$sandbox")"/*) return 0 ;; esac
+	p=$(abspath "$1")
+	case "$p" in "$(abspath "$sandbox")"/*) return 0 ;; esac
 	return 1
 }
 
