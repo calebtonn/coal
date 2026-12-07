@@ -55,6 +55,7 @@ flowchart TD
     queue["internal/queue<br/>event files, single writer"]
     marker["internal/marker<br/>.coal marker, project root, matching"]
     store["internal/store<br/>JSON files, locks, rev, artifacts, trash, git"]
+    secrets["internal/secrets<br/>credential rules: body scan and text redaction"]
     index["internal/index<br/>SQLite FTS5"]
     manifest["internal/manifest<br/>types, ids, validation"]
     metrics["internal/metrics"]
@@ -87,13 +88,16 @@ flowchart TD
     app --> index
     store --> manifest
     store --> paths
+    store --> secrets
+    capture --> secrets
+    summarize --> secrets
     index --> manifest
     capture --> manifest
     marker --> manifest
     manifest --> spec
 ```
 
-One Go module, one binary (ADR-018). `cmd/coal` holds the cobra commands; the daemon, MCP server and hooks are subcommands of it, not separate programs. Everything under `internal/` is private to the module. `spec/` holds the JSON Schema and embeds it so the binary validates with the same file the spec publishes. `web/` holds the Svelte 5 UI, built with Bun and embedded with `go:embed`. `internal/manifest` depends on nothing else in the repo but `spec/`; `internal/app` puts the store and the index behind one API that the CLI, daemon, MCP server and fold all use, so there is one place where a write validates, locks, bumps `rev`, updates the index and records history.
+One Go module, one binary (ADR-018). `cmd/coal` holds the cobra commands; the daemon, MCP server and hooks are subcommands of it, not separate programs. Everything under `internal/` is private to the module. `spec/` holds the JSON Schema and embeds it so the binary validates with the same file the spec publishes. `web/` holds the Svelte 5 UI, built with Bun and embedded with `go:embed`. `internal/secrets` is a leaf with no repo imports: the one list of credential patterns, used by the store to scan bodies and to redact manifest text on every write and read, and by capture and summarize to redact text before they cut it. `internal/manifest` depends on nothing else in the repo but `spec/`; `internal/app` puts the store and the index behind one API that the CLI, daemon, MCP server and fold all use, so there is one place where a write validates, locks, bumps `rev`, updates the index and records history.
 
 ## Capture flow (Claude Code)
 

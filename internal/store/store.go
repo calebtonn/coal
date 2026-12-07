@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -203,12 +204,20 @@ func (s *Store) read(id string) (*manifest.Manifest, error) {
 	if m.ID != id {
 		return nil, fmt.Errorf("manifests/%s.json holds id %q; the file name and the id must match", id, m.ID)
 	}
+	// A manifest written before redaction existed may hold a secret. The
+	// file is rewritten clean the next time it is written normally.
+	RedactManifest(m)
 	return m, nil
 }
 
 // write sets rev and updatedAt, validates, and writes; the caller holds the lock.
 func (s *Store) write(m *manifest.Manifest, rev int) error {
 	m.Rev, m.UpdatedAt = rev, manifest.Now()
+	// Every writer passes here: fold, MCP, CLI, daemon, summarizer, importer.
+	// The log names the rules, never the text.
+	if rules := RedactManifestRules(m); len(rules) > 0 {
+		s.Log("redacted manifest %s: %s", m.ID, strings.Join(rules, ", "))
+	}
 	data, err := m.Marshal()
 	if err != nil {
 		return err
@@ -232,17 +241,30 @@ func (s *Store) Create(m *manifest.Manifest, op Op) error {
 // Get reads one manifest.
 func (s *Store) Get(id string) (*manifest.Manifest, error) { return s.read(id) }
 
-// List returns valid manifests in id order; bad files are reported in errs.
+// ReadError is a manifest file List could not read or validate. File is
+// the name under manifests/, so a caller can name the file without
+// printing what the error says about its content. Error is the
+// underlying message.
+type ReadError struct {
+	File string
+	Err  error
+}
+
+func (e *ReadError) Error() string { return e.Err.Error() }
+func (e *ReadError) Unwrap() error { return e.Err }
+
+// List returns valid manifests in id order; bad files are reported in
+// errs, each a *ReadError.
 func (s *Store) List() ([]*manifest.Manifest, []error) {
 	ids, err := s.ids()
 	if err != nil {
-		return nil, []error{err}
+		return nil, []error{&ReadError{File: "manifests", Err: err}}
 	}
 	var out []*manifest.Manifest
 	var errs []error
 	for _, id := range ids {
 		if m, err := s.read(id); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, &ReadError{File: id + ".json", Err: err})
 		} else {
 			out = append(out, m)
 		}
@@ -349,6 +371,7 @@ func (s *Store) ReadSession(ref string, v any) error {
 // WriteSession writes the scratch file for ref atomically. It does not
 // commit; the next manifest write picks it up.
 func (s *Store) WriteSession(ref string, v any) error {
+	redactStrings(reflect.ValueOf(v)) // scratch holds prompt-derived text
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err

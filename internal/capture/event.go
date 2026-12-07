@@ -2,6 +2,8 @@
 // tool adapters drop into the queue, and the Claude Code translation.
 package capture
 
+import "github.com/calebtonn/coal/internal/secrets"
+
 // Tool names.
 const ToolClaudeCode = "claude-code"
 
@@ -37,43 +39,28 @@ type Event struct {
 	ProjectsRoot string `json:"projectsRoot,omitempty"`
 }
 
-// truncate cuts s to at most n characters.
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
+// Redact replaces credentials in the event's free text, Prompt and
+// LastAssistantMessage, with "[redacted: <rule>]". Identifiers are left
+// alone. It runs in FromClaudeCode before the text is capped, and in
+// queue.Enqueue for every producer.
+func (e *Event) Redact() {
+	e.Prompt = secrets.Redact(e.Prompt)
+	e.LastAssistantMessage = secrets.Redact(e.LastAssistantMessage)
 }
 
+// truncate cuts s to at most n characters, never inside a redaction marker.
+func truncate(s string, n int) string { return secrets.Cut(s, n) }
+
 // headTail keeps the first and last n/2 characters of s, joined by a
-// marked gap, so the end of a long message survives the cap.
+// marked gap, so the end of a long message survives the cap. A cut never
+// falls inside a redaction marker.
 func headTail(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
+	if len([]rune(s)) <= n {
 		return s
 	}
-	return string(r[:n/2]) + "\n…\n" + string(r[len(r)-n/2:])
+	return secrets.Cut(s, n/2) + "\n…\n" + secrets.Tail(s, n/2)
 }
 
 // trimWords cuts s to at most n characters, on a word boundary when one
-// exists in the kept part.
-func trimWords(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	cut := string(r[:n])
-	if next := r[n]; next != ' ' {
-		for i := len(cut) - 1; i > 0; i-- {
-			if cut[i] == ' ' {
-				cut = cut[:i]
-				break
-			}
-		}
-	}
-	for len(cut) > 0 && cut[len(cut)-1] == ' ' {
-		cut = cut[:len(cut)-1]
-	}
-	return cut
-}
+// exists in the kept part, and never inside a redaction marker.
+func trimWords(s string, n int) string { return secrets.CutWords(s, n) }

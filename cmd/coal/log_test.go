@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,5 +45,34 @@ func TestLog(t *testing.T) {
 	a.Close()
 	if _, err := runCoal(off, "", "log", m.ID); err == nil || !strings.Contains(err.Error(), "history is off") {
 		t.Errorf("history off: %v", err)
+	}
+}
+
+// History written before redaction existed can hold a key; coal log
+// shows the marker, not the key, and leaves the history alone.
+func TestLogRedactsLegacyHistory(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	home := t.TempDir()
+	id := strings.TrimSpace(coal(t, home, "add", "--intent", "Household budget tracker"))
+	key := "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123"
+	p := filepath.Join(home, "manifests", id+".json")
+	raw, err := os.ReadFile(p)
+	must(t, err)
+	legacy := strings.Replace(string(raw), "Household budget tracker", "Household budget tracker "+key, 1)
+	must(t, os.WriteFile(p, []byte(legacy), 0o600))
+	// Commit with git directly, bypassing the store.
+	for _, args := range [][]string{{"-C", home, "add", "-A", "manifests"}, {"-C", home, "commit", "-q", "-m", "legacy write"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	out := coal(t, home, "log", "--patch", id)
+	if strings.Contains(out, key) || !strings.Contains(out, "[redacted: sk- key]") {
+		t.Errorf("log --patch:\n%s", out)
+	}
+	if hist, _ := exec.Command("git", "-C", home, "log", "-p").Output(); !strings.Contains(string(hist), key) {
+		t.Error("history was rewritten")
 	}
 }

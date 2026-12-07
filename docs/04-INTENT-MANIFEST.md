@@ -13,7 +13,7 @@ An Intent Manifest is a portable, user-owned record of one unit of intent: what 
 3. **Artifacts with a uri are identified by (manifest, uri) and keep their history in versions[].** Artifacts without a uri are identified by content hash. The top-level hash always points at the latest version.
 4. **Provenance is mandatory.** Every manifest records which tool wrote it. A user can always answer "where did this come from."
 5. **Additive evolution.** New versions add optional fields. Readers must ignore unknown fields.
-6. **No secrets.** Manifests must not contain credentials, tokens, or session cookies. `sessionRef` is an opaque locator, never an auth token. If a secret reaches an artifact body anyway, `coal purge <hash>` deletes the body and marks every version that used it `skipped: "purged"`; this is the one exception to never deleting user data.
+6. **No secrets.** Manifests must not contain credentials, tokens, or session cookies. `sessionRef` is an opaque locator, never an auth token. Free text a person or a model writes is redacted before it is stored (see "Secrets and redaction" below). If a secret reaches an artifact body anyway, `coal purge <hash>` deletes the body, marks every version that used it `skipped: "purged"` and replaces the version's `hash` with the salted blind hash of the body; this is the one exception to never deleting user data. The data directory's `.git` history still holds older manifests, and purge does not rewrite history.
 
 ## Fields
 
@@ -51,7 +51,7 @@ An Intent Manifest is a portable, user-owned record of one unit of intent: what 
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `hash` | string | yes | `sha256:<hex>` of the latest version. When `skipped` is set at registration, the value is a salted HMAC-SHA256 blind hash, not the digest of a body. A purged version keeps the digest it had (#37 asks whether it should). |
+| `hash` | string | yes | `sha256:<hex>` of the latest version. When `skipped` is set at registration, the value is a salted HMAC-SHA256 blind hash, not the digest of a body. `coal purge` replaces the hash of a purged version with the same kind of blind hash, computed over the body before it is deleted, so no plain SHA-256 of the secret stays in the manifest. |
 | `title` | string | yes | Human name |
 | `type` | enum | yes | `html` \| `code` \| `doc` \| `data` \| `image` \| `other` |
 | `mime` | string | yes | e.g. `text/html`. When the caller gives none, COAL sets it from its own table for the extensions it classifies, so the same file gets the same MIME on every machine; other extensions use the host's table, then a check for text. |
@@ -82,7 +82,7 @@ When an [Agent Trace](https://agent-trace.dev/) record exists for a code artifac
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `hash` | string | yes | `sha256:<hex>`. When `skipped` is set at registration, the value is a salted HMAC-SHA256 blind hash, not the digest of a body. A purged version keeps the digest it had (#37 asks whether it should). |
+| `hash` | string | yes | `sha256:<hex>`. When `skipped` is set at registration, the value is a salted HMAC-SHA256 blind hash, not the digest of a body. `coal purge` replaces the hash of a purged version with the same kind of blind hash, computed over the body before it is deleted. |
 | `size` | integer | no | Bytes |
 | `createdAt` | ISO 8601 | yes | When this version was recorded |
 | `producer` | Provenance | yes | Which tool produced this version |
@@ -134,6 +134,63 @@ A context is a place or moment where this intent is relevant. When a tool report
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `scope` | enum | yes | `local` \| `shared` \| `public` |
+
+## Secrets and redaction
+
+One list of credential patterns (`internal/secrets`) serves two jobs: it decides which artifact bodies are not copied, and it redacts free text.
+
+These rules are the implementation of #51, #59, #37, #65 and #63. The decision record for secret handling is ADR-023, which the Architect is writing; until it is accepted, this section describes what the code does, and ADR-023 wins where they differ.
+
+**What is redacted.** Free text that enters COAL from outside: the user's prompt and the model's last message in a capture event, the text extracted from a transcript, and anything a tool or the web UI writes into a manifest. On a match, only the matched span is replaced with `[redacted: <rule name>]`, for example `Build a tracker with my key [redacted: sk- key] in HTML`. The matched text is never stored, logged or returned. Text with no match is stored byte for byte. The rules cover Anthropic and OpenAI style `sk-` keys, Stripe `sk_`, `rk_` and `pk_live_` keys, Slack (`xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xoxe-`, `xoxs-`, `xapp-`), GitHub (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` and fine-grained `github_pat_`), GitLab, npm and PyPI tokens, AWS access and temporary keys, the AWS secret access key (only after its name, `aws_secret_access_key` or `aws-secret-access-key`, quoted or not), Google API keys, SendGrid, Twilio, Azure storage `AccountKey=`, JWTs, `Authorization: Bearer` tokens, the password in a netrc line (a line that starts with `machine <host>` or `default` and has the netrc tokens on it, so a sentence that mentions a login and a password is left alone), the user and password in a URL (`scheme://user:pass@host`, the host stays), PEM and PGP private keys (`-----BEGIN ... PRIVATE KEY-----` and `-----BEGIN PGP PRIVATE KEY BLOCK-----`, from the header to the footer; with no footer, such as a prompt cut short, to the next blank line, diff hunk or file header, closing double quote, or the end of the text), and a generic `api_key`, `secret`, `token`, `passwd` or `password` assignment (the key name ends at the keyword, or at the keyword plus `_key`, `-key`, `_value` or `-value`, so `tokenizer: "..."` is not matched) to a quoted value of eight characters or more, and an unquoted `NAME=value` with no spaces around the `=` (a `.env` line or a command-line flag such as `--api-key=...`) when the name is all upper case or all lower case and one of its parts, split on `_` or `-`, is `password`, `passwd`, `secret`, `token` or `apikey`, or is `key` after `api`, `access` or `private`, and the value is eight characters or more. A match covers the whole secret: no character of it is kept. There is no bare-value rule, so a password that is not next to its name is not found.
+
+**Placeholders.** The rules that look at a value skip it only when it is on this list: `<...>`, `${...}` and `{{...}}` (the whole value), the whole values `changeme`, `example`, `password`, `passwd`, `secret`, `token`, `test`, `testing`, `user`, `pass`, `null`, `undefined`, `none`, `empty`, `todo`, `fixme`, `sample` and `string` in any case, a run of three or more `x` or `*`, and any value with whitespace in it (prose). Surrounding quotes and brackets are ignored. A value that only contains one of these words is real: `mychangeme` and `yourpass99` are redacted. There is no "looks like an example" heuristic. In bodies, the JWT, Bearer and generic rules do not apply to test and fixture files.
+
+**Where it is applied.**
+
+1. Capture: the hook redacts the prompt and the last message before the 8,000 character cap, so a key the cap would cut cannot survive as a fragment. `queue.Enqueue` redacts again for every producer, so `queue/` and `queue/failed/` hold no secret.
+2. Extraction: the summary and next step taken from a transcript or a message are redacted before they are cut to length.
+3. Writes: every manifest write in the store redacts these fields: `intent.summary`, `intent.goal`, `intent.tags`, `state.summary`, `state.nextStep`, `state.openQuestions`, `contexts[].label` and `artifacts[].title`. Ids, hashes, paths, timestamps, enums and provenance are never touched. The one identifier change is credentials in a URI: in `artifacts[].uri` and in a `contexts[].key` that is a URI, a `user:pass@` userinfo is removed (`https://bob:pw@host/x` becomes `https://host/x`), as is a user name that is itself a credential (`https://ghp_...@github.com`); a plain user name such as `git@` stays. The artifact uri is part of the artifact's identity (ADR-019), so identity ignores credentials: two registrations that differ only in userinfo are the same artifact, and an artifact stored with credentials in its uri is matched by its stripped form. This covers fold, `coal_update_state`, `coal_record_intent`, `coal rename`, `coal add`, the web UI, the summarizer and the importer.
+4. Reads: the store redacts the same fields when it loads a manifest, so a manifest written before redaction existed never reaches `index.db`, `coal find`, `coal show`, the MCP server or the SessionStart line with its secret. The file on disk is rewritten clean the next time it is written normally; COAL does not rewrite files on read.
+   - Index upgrade. An `index.db` written before this behavior holds manifest text unredacted, and SQLite keeps deleted text in free pages. The index schema version is 3. When the first `coal` command after an upgrade finds a different version, it takes the exclusive `.index.lock`, builds a new file `index.db.rebuild-<random>` (mode 0600) from `manifests/` through the redacting read, folds its log in, overwrites the old `index.db` and its `-wal`, `-shm` and `-journal` files with zeros, renames the new file over `index.db` and removes the old sidecars. Every index connection runs `PRAGMA secure_delete=ON`. Limit: a COAL process that had the old index open before the upgrade keeps its handle to the replaced file; its writes are lost and, because the old file was zeroed, its reads fail until it restarts. The zeroing is best effort and cannot reach copies that a filesystem snapshot or an SSD keeps. If the upgrade cannot finish, the log says so, the old index and its sidecars are overwritten with zeros and set aside as `index.db.broken.<time>`, and a fresh index is built from `manifests/`. `index.db` and its sidecars are 0600; `.git` is 0700. Restart the daemon and any long-running coal processes after upgrading.
+5. Scratch: the writer of `sessions/` redacts every string it writes.
+6. Summarizer input: when `config.summarizer` is set, the transcript is redacted before it is written to the summarizer command's stdin (each JSON line is decoded, every string is redacted, and the line is written again). There is no option to send it raw. Credentials with no known shape still reach that command, which the user configured.
+7. History display: `coal log` passes the git output through the redactor before printing, so old commits show markers. This is display only; the history is not rewritten, and `git log` in the data directory still shows old values.
+
+`intent.summary` has a `maxLength` of 200. When a marker makes it longer, it is cut on a character boundary and never inside a marker. A redacted manifest still validates against the schema; the schema has no redaction flag, and the marker in the text is the signal.
+
+**Limits.**
+
+- Redaction finds what the rules describe. A secret with no known shape, such as a bare password in a sentence, is not found. A value that contains a space, such as a passphrase, is treated as prose and is never redacted by the generic rules; this is a documented limit.
+- An assignment with a space around `=` or `:` (`SECRET_TOKEN = abc123def456`, `db_password: hunter2xyz`) is redacted only when the value contains a digit, so code such as `password = form.value` is left alone. A spaced value with no digit is not found. An AWS secret access key after its name is redacted when it is 30 to 64 characters; a longer run is left whole.
+- Git history from before this behavior keeps old values. The data directory's `.git` holds every earlier version of `manifests/`, and COAL never rewrites it, because it never deletes user data. Data directories created before `sessions/` was git-ignored also hold `sessions/*.json` (first prompt, working directory, assistant text) in that history. `coal purge` has the same limit: older manifests there keep the plain SHA-256 of a purged body.
+- Events already in `queue/failed/`, files in `sessions/` and text in older manifests are not rewritten. `coal queue prune --failed --older-than 30d` moves old failed events to `trash/`.
+- `coal purge` does not remove manifest text, `queue/failed/`, `sessions/`, `.git` history, or copies outside the data directory.
+- Artifact `ext` objects and unknown manifest fields are not redacted.
+
+**Scrubbing history (you run this, COAL does not).** Close everything that writes to the data directory (`coal serve`, running sessions) and make a copy first, because the rewrite is permanent.
+
+```sh
+cp -a ~/.coal ~/.coal.bak
+cd ~/.coal
+pip install git-filter-repo        # or your package manager
+# Drop the old sessions/ files from every commit:
+git filter-repo --invert-paths --path-glob 'sessions/*' --force
+# Replace exact values everywhere in history. One line per value: <text>==><replacement>.
+# For a purged body, replace its old plain hash with the blind hash the current
+# manifest now carries (sha256:<64 hex>, from `coal show <id>`), so old commits
+# still validate against the schema: sha256:<old 64 hex>==>sha256:<blind 64 hex>
+umask 077
+replace=$(mktemp)
+$EDITOR "$replace"
+git filter-repo --replace-text "$replace" --force
+shred -u "$replace"                # the file holds the secret; on macOS use rm -P
+git reflog expire --expire=now --all && git gc --prune=now --aggressive
+coal reindex
+```
+
+`coal reindex` rebuilds the index in the existing file. For a data directory that ran an older version, the upgrade above has already replaced the old file, so nothing more is needed. If you find files named `index.db.broken.*` or `index.db.rebuild-<12 hex digits>` in the data directory (an index set aside as corrupt, or a rebuild that was interrupted), they may still hold old text: delete them once you have checked that nothing else needs them.
+
+`git filter-branch --tree-filter` does the same where `git filter-repo` is not available. After the rewrite, delete `~/.coal.bak` once you are sure nothing was lost; it still holds the old values.
 
 ## Conformance
 

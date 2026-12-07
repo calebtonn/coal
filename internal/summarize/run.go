@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/calebtonn/coal/internal/capture"
+	"github.com/calebtonn/coal/internal/secrets"
 )
 
 // Config is config.summarizer: an opt-in headless model call over the
@@ -117,7 +118,7 @@ func Run(ctx context.Context, cfg *Config, transcriptPath string) (summary, next
 	cmd := exec.CommandContext(ctx, cfg.Command[0], cfg.Command[1:]...)
 	cmd.Dir = work
 	cmd.Env = append(os.Environ(), EnvSummarizer+"=1")
-	cmd.Stdin = io.MultiReader(strings.NewReader(Prompt), bytes.NewReader(body))
+	cmd.Stdin = io.MultiReader(strings.NewReader(Prompt), bytes.NewReader(redactTranscript(body)))
 	var out limited
 	cmd.Stdout, cmd.Stderr = &out, io.Discard
 	// Kill the whole process group, so a child that holds stdout open
@@ -137,6 +138,52 @@ func Run(ctx context.Context, cfg *Config, transcriptPath string) (summary, next
 		return "", "", ErrNoResult
 	}
 	return summary, nextStep, nil
+}
+
+// redactTranscript redacts credentials in the transcript before it goes to
+// the summarizer command, which is a model call the user configured. There
+// is no raw option. Each JSON line is decoded, every string in it is
+// redacted and the line is encoded again, so the redaction cannot break
+// the JSON; a line that is not JSON is redacted as text.
+func redactTranscript(b []byte) []byte {
+	var out bytes.Buffer
+	for _, line := range bytes.SplitAfter(b, []byte("\n")) {
+		trim := bytes.TrimRight(line, "\r\n")
+		if len(bytes.TrimSpace(trim)) == 0 {
+			out.Write(line)
+			continue
+		}
+		var v any
+		dec := json.NewDecoder(bytes.NewReader(trim))
+		dec.UseNumber()
+		if err := dec.Decode(&v); err == nil && !dec.More() {
+			v = redactJSON(v)
+			if enc, err := json.Marshal(v); err == nil {
+				out.Write(enc)
+				out.WriteString(string(line[len(trim):]))
+				continue
+			}
+		}
+		out.WriteString(secrets.Redact(string(trim)))
+		out.WriteString(string(line[len(trim):]))
+	}
+	return out.Bytes()
+}
+
+func redactJSON(v any) any {
+	switch x := v.(type) {
+	case string:
+		return secrets.Redact(x)
+	case []any:
+		for i := range x {
+			x[i] = redactJSON(x[i])
+		}
+	case map[string]any:
+		for k, e := range x {
+			x[k] = redactJSON(e)
+		}
+	}
+	return v
 }
 
 // parseOutput takes the first "Summary:" and "Next step:" lines, case

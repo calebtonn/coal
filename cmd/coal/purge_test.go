@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +15,20 @@ import (
 	"github.com/calebtonn/coal/internal/metrics"
 	"github.com/calebtonn/coal/internal/store"
 )
+
+// blindOf computes the salted blind hash of body the way the store does.
+func blindOf(t *testing.T, home, body string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(home, "config.json"))
+	must(t, err)
+	var cfg map[string]string
+	must(t, json.Unmarshal(raw, &cfg))
+	salt, err := hex.DecodeString(cfg["skippedHashSalt"])
+	must(t, err)
+	h := hmac.New(sha256.New, salt)
+	h.Write([]byte(body))
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
 
 func TestPurge(t *testing.T) {
 	home, dir := t.TempDir(), t.TempDir()
@@ -34,7 +52,10 @@ func TestPurge(t *testing.T) {
 	body := a.Store.ArtifactPath(hash)
 	tmpCopy := filepath.Join(home, "tmp", hexHash[:8]+"-budget.html")
 	must(t, os.MkdirAll(filepath.Dir(tmpCopy), 0o700))
-	must(t, os.WriteFile(tmpCopy, []byte("copy"), 0o600))
+	must(t, os.WriteFile(tmpCopy, []byte("<p>token sk-ish</p>"), 0o600))
+	// Another body's copy that shares the 8-digit prefix is not this body's.
+	otherCopy := filepath.Join(home, "tmp", hexHash[:8]+"-other.html")
+	must(t, os.WriteFile(otherCopy, []byte("<p>some other page</p>"), 0o600))
 	a.Close()
 
 	out, err := runCoal(home, "no\n", "purge", hash)
@@ -52,6 +73,9 @@ func TestPurge(t *testing.T) {
 			t.Errorf("%s still exists", p)
 		}
 	}
+	if _, err := os.Stat(otherCopy); err != nil {
+		t.Errorf("an unrelated copy with the same prefix was removed: %v", err)
+	}
 	a = openTestApp(t, home)
 	got1, err := a.Get(m1.ID) // Get validates, so the marked manifest is still valid
 	must(t, err)
@@ -68,8 +92,25 @@ func TestPurge(t *testing.T) {
 		t.Errorf("%d manifests left", len(ms))
 	}
 	log, _ := os.ReadFile(filepath.Join(home, "logs", "coal.log"))
-	if !strings.Contains(string(log), "purge "+hash) {
+	if !strings.Contains(string(log), "purge sha256:") || strings.Contains(string(log), hexHash) {
 		t.Errorf("coal.log:\n%s", log)
+	}
+	// The plain digest is gone from every manifest; the blind hash is the
+	// HMAC of the body under the data directory's salt, and the identity
+	// (uri) and the mirrored top-level hash are intact.
+	blind := blindOf(t, home, "<p>token sk-ish</p>")
+	for _, id := range []string{m1.ID, m2.ID} {
+		raw, err := os.ReadFile(filepath.Join(home, "manifests", id+".json"))
+		must(t, err)
+		if strings.Contains(string(raw), hexHash) {
+			t.Errorf("manifest %s still holds the plain hash", id)
+		}
+	}
+	if art.Versions[0].Hash != blind || got2.Artifacts[0].Hash != blind || got2.Artifacts[0].Versions[0].Hash != blind {
+		t.Errorf("hashes %s, %s, %s; want %s", art.Versions[0].Hash, got2.Artifacts[0].Hash, got2.Artifacts[0].Versions[0].Hash, blind)
+	}
+	if art.Hash != art.Versions[1].Hash || art.Versions[1].Hash == blind || art.URI != got1.Artifacts[0].URI || art.URI == "" {
+		t.Errorf("m1 latest version must be untouched: %+v", art)
 	}
 	if s, _ := metrics.Summarize(home, time.Time{}); s.Counts[metrics.Purge] != 1 {
 		t.Errorf("purge metric %v", s.Counts)

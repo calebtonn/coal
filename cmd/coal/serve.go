@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -40,6 +41,7 @@ func serveCmd() *cobra.Command {
 				return err
 			}
 			defer a.Close()
+			cleanOpenCopies(a.Store.Dir(), openCopyAge, time.Now())
 			dist, err := fs.Sub(web.Dist, "dist")
 			if err != nil {
 				return err

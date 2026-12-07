@@ -159,7 +159,7 @@ coal/
     drift/                      Drift review reports
     poc/                        PLAN, STATUS and DEMO for the implementation
   internal/                     The library: app, capture, daemon, drift, fold, importer, index,
-                                manifest, marker, mcpserver, metrics, paths, queue, store, summarize
+                                manifest, marker, mcpserver, metrics, paths, queue, secrets, store, summarize
   spec/
     intent-manifest.schema.json JSON Schema for the manifest, embedded in the binary
     examples/                   Example manifests
@@ -248,6 +248,10 @@ Done when: at the retro after a month of use, most work on the home budget and o
 - Files are the truth. Manifests are plain JSON. SQLite is an index that can be deleted and rebuilt.
 - The schema is the product. The daemon is one implementation of it.
 - Rules about attention, interruption and routing belong to the user and are readable by the user.
+
+## Secrets
+
+COAL keeps a record of what you made, and people paste keys into prompts. So before COAL stores any text you or a model wrote, it looks for known credential shapes, such as API keys, tokens, private keys and `password=...` lines, and replaces each one with `[redacted: <kind>]`. Files that look like they hold a secret are not copied into `~/.coal/artifacts/`. This is pattern matching: a secret with no recognizable shape, or one inside a longer passphrase, can get through, and history written before this behavior stays in the data directory's `.git` until you scrub it. `coal purge <hash>` removes a stored file that holds a secret. The details, the limits and the scrub recipe are in [docs/04-INTENT-MANIFEST.md](docs/04-INTENT-MANIFEST.md#secrets-and-redaction).
 
 ## License
 

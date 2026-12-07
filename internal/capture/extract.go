@@ -3,6 +3,8 @@ package capture
 import (
 	"regexp"
 	"strings"
+
+	"github.com/calebtonn/coal/internal/secrets"
 )
 
 // MaxStateSummary is the longest state summary taken from a message.
@@ -20,7 +22,9 @@ var (
 // steps" or "Next:", optionally after a bullet or bold marker; when the
 // label ends the line, the first item on the following line is used.
 func ExtractState(lastAssistantMessage string) (summary, nextStep string) {
-	msg := strings.ReplaceAll(lastAssistantMessage, "\r\n", "\n")
+	// Redact before trimming, so a cut cannot leave half a key. The input
+	// may be a transcript line that never passed through capture.
+	msg := strings.ReplaceAll(secrets.Redact(lastAssistantMessage), "\r\n", "\n")
 	for _, para := range strings.Split(msg, "\n\n") {
 		if p := strings.Join(strings.Fields(para), " "); p != "" {
 			summary = trimWords(p, MaxStateSummary)

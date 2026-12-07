@@ -124,3 +124,27 @@ func TestLoadConfig(t *testing.T) {
 		t.Error("an empty command should be an error")
 	}
 }
+
+// The summarizer only ever sees redacted input: the transcript's strings
+// are redacted, the lines stay valid JSON, and a non-JSON line is redacted
+// as text.
+func TestRunRedactsTranscriptBeforeTheSummarizer(t *testing.T) {
+	key := "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123"
+	slack := "xoxp-" + "1111-2222-SECRETvalue99"
+	tr := write(t, user("/w", "Use my key "+key+" and "+slack+" to build the chart")+
+		assistant("/w", "m1", text("ok"))+"not json: DB_PASSWORD=Hunter2xyz\n")
+	stdin := filepath.Join(t.TempDir(), "stdin")
+	cfg := &Config{Command: []string{script(t, okBody), stdin}, TimeoutSeconds: 5, WorkRoot: t.TempDir()}
+	if _, _, err := Run(context.Background(), cfg, tr); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(stdin)
+	for _, s := range []string{key, "abcdefghijklmnop", slack, "SECRETvalue99", "Hunter2xyz"} {
+		if strings.Contains(string(got), s) {
+			t.Errorf("summarizer stdin holds %q", s)
+		}
+	}
+	if !strings.Contains(string(got), "[redacted: sk- key]") || !strings.Contains(string(got), "build the chart") {
+		t.Errorf("stdin:\n%.400s", got)
+	}
+}

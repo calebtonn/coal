@@ -9,7 +9,10 @@ import (
 	"html"
 	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"modernc.org/sqlite" // also registers the "sqlite" driver
@@ -19,7 +22,12 @@ import (
 
 // schemaVersion changes whenever the tables below change. A mismatch
 // drops and recreates everything, since the index is derived.
-const schemaVersion = "2"
+//
+// Version 3 is the first whose rows were all built from redacted
+// manifests (ADR-023). An index at an older version may hold credentials,
+// so the app does not migrate it in place: it builds a new file and
+// renames it over the old one (see NeedsUpgrade and the app package).
+const schemaVersion = "3"
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -39,10 +47,25 @@ type Index struct {
 
 // Open opens or creates the index at path.
 func Open(path string) (*Index, error) {
+	// The index holds manifest text: create it 0600 (SQLite gives its -wal
+	// and -shm files the same mode) and tighten an older, wider one.
+	// A symlink or a hard-linked file is never chmodded: it may belong to
+	// something outside the data dir.
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			f.Close()
+		}
+	}
+	for _, sfx := range append([]string{""}, Sidecars...) {
+		chmod600(path + sfx)
+	}
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// Deleted rows are overwritten with zeros, so a removed or replaced
+	// row does not linger in a free page.
+	q.Add("_pragma", "secure_delete(ON)")
 	q.Set("_txlock", "immediate")
 	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
 	if err != nil {
@@ -81,6 +104,172 @@ func (ix *Index) migrate() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// upgradeBusyMS is the busy timeout of the NeedsUpgrade probe. A variable
+// so a test can shorten it.
+var upgradeBusyMS = 5000
+
+// NeedsUpgrade reports whether the index at path exists and was written at
+// a schema version other than the current one. It is true only when a
+// schema version was read and differs, or when the meta table or its schema
+// row is missing. A file that is missing or not a database at all
+// (IsCorrupt) is not an upgrade: Open creates or sets it aside as before.
+// Any other error, such as a busy or locked database, a permission error or
+// SQLITE_CANTOPEN, is returned with false: the caller must not rebuild or
+// zero anything on it.
+func NeedsUpgrade(path string) (bool, error) {
+	if _, err := os.Lstat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(%d)", path, upgradeBusyMS))
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	var v string
+	err = db.QueryRow(`SELECT value FROM meta WHERE key = 'schema'`).Scan(&v)
+	switch {
+	case err == nil:
+		return v != schemaVersion, nil
+	case errors.Is(err, sql.ErrNoRows), strings.Contains(err.Error(), "no such table: meta"):
+		return true, nil // an index from before versions
+	case IsCorrupt(err):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// OpenNew creates a new index file at path with mode 0600, which SQLite
+// copies to the -wal and -shm files it makes, and opens it. The path must
+// not exist.
+func OpenNew(path string) (*Index, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	return Open(path)
+}
+
+// Checkpoint folds the write-ahead log into the main file and empties it.
+func (ix *Index) Checkpoint() error {
+	_, err := ix.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
+}
+
+// Sidecars are the files SQLite keeps next to an index file. They belong
+// to that file and are removed with it.
+var Sidecars = []string{"-wal", "-shm", "-journal"}
+
+// openRegular opens path with O_NOFOLLOW after checking that it is a
+// regular file with one link, and that the opened file is the one checked.
+// A missing file returns (nil, ""). Anything else that is unsafe returns
+// (nil, reason).
+func openRegular(path string, flag int) (*os.File, string) {
+	lst, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ""
+	}
+	if err != nil {
+		return nil, fmt.Sprintf("%s: %v", path, err)
+	}
+	if !lst.Mode().IsRegular() {
+		return nil, path + ": not a regular file"
+	}
+	if sys, ok := lst.Sys().(*syscall.Stat_t); !ok || uint64(sys.Nlink) != 1 {
+		return nil, path + ": more than one hard link"
+	}
+	f, err := os.OpenFile(path, flag|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ""
+		}
+		return nil, fmt.Sprintf("%s: %v", path, err)
+	}
+	fst, err := f.Stat()
+	if err != nil || !os.SameFile(lst, fst) {
+		f.Close()
+		return nil, path + ": changed while opening"
+	}
+	return f, ""
+}
+
+func chmod600(path string) {
+	if f, _ := openRegular(path, os.O_RDONLY); f != nil {
+		f.Chmod(0o600)
+		f.Close()
+	}
+}
+
+// Scrub overwrites the file at path with zeros, in place and best effort,
+// so the bytes of a replaced index do not stay in a file another process
+// still has open or in blocks the filesystem keeps. It does not remove the
+// file. It never follows a symlink and never writes to a file with more
+// than one hard link or to anything that is not a regular file: such a
+// path is skipped and the reason returned, for the caller to log. A missing
+// file, or a scrub that worked, returns "".
+func Scrub(path string) (skipped string) {
+	f, reason := openRegular(path, os.O_WRONLY)
+	if f == nil {
+		return reason
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return path + ": " + err.Error()
+	}
+	zero := make([]byte, 64<<10)
+	for off := int64(0); off < st.Size(); off += int64(len(zero)) {
+		n := min(int64(len(zero)), st.Size()-off)
+		if _, err := f.WriteAt(zero[:n], off); err != nil {
+			return path + ": " + err.Error()
+		}
+	}
+	f.Sync()
+	return ""
+}
+
+var rebuildName = regexp.MustCompile(`^\.rebuild-[0-9a-f]{12}(?:-wal|-shm|-journal)?$`)
+
+// RebuildFiles lists the scratch files of an index upgrade next to path:
+// path + ".rebuild-" + 12 lower-case hex digits, optionally followed by one
+// SQLite sidecar suffix. Any other name, such as index.db.rebuild-notes, is
+// not COAL's and is never listed.
+func RebuildFiles(path string) []string {
+	names, _ := filepath.Glob(path + ".rebuild-*")
+	var out []string
+	for _, n := range names {
+		if rebuildName.MatchString(strings.TrimPrefix(n, path)) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// CleanRebuilds scrubs and removes the index.db.rebuild-* files, and their
+// sidecars, that a crashed upgrade left next to the index at path. They are
+// COAL's own scratch files. Only regular single-link files are touched; a
+// symlink or hard-linked file is skipped and its reason returned. It returns
+// the number of files removed. The caller must hold the exclusive index
+// lock, so a running upgrade's file is not taken.
+func CleanRebuilds(path string) (removed int, skipped []string) {
+	for _, n := range RebuildFiles(path) {
+		if r := Scrub(n); r != "" {
+			skipped = append(skipped, r)
+			continue
+		}
+		if err := os.Remove(n); err == nil {
+			removed++
+		} else if !errors.Is(err, os.ErrNotExist) {
+			skipped = append(skipped, fmt.Sprintf("%s: %v", n, err))
+		}
+	}
+	return removed, skipped
 }
 
 // IsCorrupt reports whether err from Open means the file is not a usable

@@ -522,7 +522,7 @@ func inRoots(p string, roots []string) bool {
 // slash dropped. Use it for every lookup by uri. A string that does not
 // parse as a URL is returned trimmed.
 func CanonicalURI(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = StripURIUserinfo(strings.TrimSpace(raw))
 	u, err := url.Parse(raw)
 	if err != nil || raw == "" {
 		return raw

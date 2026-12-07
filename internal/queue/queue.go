@@ -38,6 +38,9 @@ func Enqueue(dataDir string, e *capture.Event) error {
 	if strings.ContainsAny(e.ID, `/\.`) {
 		return fmt.Errorf("queue: bad event id %q", e.ID)
 	}
+	// A second guard for every producer, so queue/ and queue/failed/ never
+	// hold a credential from a prompt or a message.
+	e.Redact()
 	b, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -219,4 +222,40 @@ func RetryFailed(dataDir string) (int, error) {
 		n++
 	}
 	return n, err
+}
+
+// PruneFailed moves events in queue/failed/ that were last modified more
+// than olderThan before now into trash/ and returns how many it moved.
+// Nothing is deleted. A file's age is its modification time, which a
+// move into failed/ keeps, so it is the age of the event, not of the
+// failure. Only regular files are moved; a symlink is left alone.
+// A moved file is named trash/queue-failed.<event>.<timestamp>.json, in
+// the style of the trash for manifests.
+func PruneFailed(dataDir string, olderThan time.Duration, now time.Time) (int, error) {
+	failed := filepath.Join(Dir(dataDir), "failed")
+	names, err := pending(failed)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	trash := filepath.Join(dataDir, "trash")
+	if err := os.MkdirAll(trash, 0o700); err != nil {
+		return 0, err
+	}
+	stamp := now.UTC().Format("20060102T150405.000000000Z")
+	n := 0
+	for _, name := range names {
+		src := filepath.Join(failed, name)
+		st, err := os.Lstat(src)
+		if err != nil || !st.Mode().IsRegular() || now.Sub(st.ModTime()) < olderThan {
+			continue
+		}
+		dst := filepath.Join(trash, "queue-failed."+strings.TrimSuffix(name, ".json")+"."+stamp+".json")
+		if err := os.Rename(src, dst); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }

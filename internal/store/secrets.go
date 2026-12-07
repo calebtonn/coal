@@ -13,8 +13,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/calebtonn/coal/internal/secrets"
 )
 
 // MaxBody is the largest body COAL copies. Larger bodies are recorded
@@ -26,6 +27,27 @@ var deniedNames = []string{
 	".env", ".env.*", "*.env", ".envrc", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*",
 	"*credentials*", "*.p12", "*.pfx", ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials",
 	"*.kdbx", ".pgpass", "*.jks", "*.keystore",
+	"terraform.tfvars", "*.tfvars", "*.tfstate", "*.tfstate.backup", "*secret*", "*token*",
+	".bash_history", ".zsh_history", ".python_history", "kubeconfig", "*.ovpn", "*.p8", "*.gpg", "*.asc",
+	"service-account*.json", "*.mobileconfig",
+}
+
+// exemptNames are names that match *token* or *secret* by accident:
+// tokenizers, design tokens, Secret Santa. An exemption applies only to
+// the pattern it is listed under, so tokenizer-secret.txt is still
+// skipped by *secret*. The body is still scanned.
+var exemptNames = map[string][]string{
+	"*token*":  {"tokenizer*", "tokens.css", "design-tokens*", "*design_tokens*"},
+	"*secret*": {"secret-santa*"},
+}
+
+func nameExempt(pat, name string) bool {
+	for _, e := range exemptNames[pat] {
+		if ok, _ := path.Match(e, name); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // sensitiveDirs, under the home directory, and sensitiveRoots are never
@@ -47,77 +69,13 @@ var (
 		"Library/Application Support/Vivaldi", "Library/Application Support/com.operasoftware.Opera",
 		"Library/Application Support/Slack", "Library/Application Support/Signal",
 		"Library/Application Support/Discord", "Library/Group Containers", "Library/Containers",
-		"Library/Accounts", ".config/op", ".config/gcloud", ".azure"}
+		"Library/Accounts", ".config/op", ".config/gcloud", ".azure",
+		".config/git", ".terraform.d", ".npm/_logs"}
 	sensitiveRoots = []string{"/etc", "/proc", "/sys", "/private/etc", "/private/var/db", "/Library/Keychains"}
 )
 
-// tokenRules are body patterns that look like credentials. The rule
-// name is recorded; the matched text never is.
-// Rules with notInTests do not apply to test and fixture files, which
-// often carry sample tokens on purpose.
-var tokenRules = []struct {
-	name       string
-	re         *regexp.Regexp
-	notInTests bool
-}{
-	{"sk- key", skCandidate, false}, // further checked by isSKKey
-	{"Slack token", regexp.MustCompile(`\b(xox[abps]-|xapp-[A-Za-z0-9-]{10,})`), false},
-	{"GitHub token", regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_)`), false},
-	{"GitLab token", regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`), false},
-	{"npm token", regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}`), false},
-	{"PyPI token", regexp.MustCompile(`\bpypi-[A-Za-z0-9_-]{50,}`), false},
-	{"AWS access key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}`), false},
-	{"JWT", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{40,}`), true},
-	// A netrc line names a machine or login next to the password; a file
-	// named .netrc or _netrc is refused by name.
-	{"netrc password", regexp.MustCompile(`(?m)^.*\b(machine|login)\s+\S+.*\bpassword\s+\S+`), false},
-	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`), false},
-}
-
-// skCandidate finds sk- runs; isSKKey decides which are keys. A key is
-// either a known prefix (sk-proj-, sk-ant-, sk-live-, sk-test-, sk-or-,
-// sk-svcacct-) followed by 20 or more token characters, or a run of 20 or
-// more with a digit and both cases. The character before "sk-" must not
-// be a letter, digit, '-', '_' or '.', so CSS classes like .sk-circle and
-// ids like task-sk-2025 do not count.
-var (
-	skCandidate = regexp.MustCompile(`sk-[A-Za-z0-9_-]{20,}`)
-	skKnown     = regexp.MustCompile(`^sk-(proj|ant|live|test|or|svcacct)-[A-Za-z0-9_-]{20,}`)
-)
-
-func isSKKey(body []byte, loc []int) bool {
-	if i := loc[0]; i > 0 {
-		c := body[i-1]
-		if c == '-' || c == '_' || c == '.' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
-			return false
-		}
-	}
-	run := body[loc[0]:loc[1]]
-	if skKnown.Match(run) {
-		return true
-	}
-	var digit, upper, lower bool
-	for _, c := range run[3:] {
-		digit = digit || c >= '0' && c <= '9'
-		upper = upper || c >= 'A' && c <= 'Z'
-		lower = lower || c >= 'a' && c <= 'z'
-	}
-	return digit && upper && lower
-}
-
-// ruleMatches reports whether token rule i fires on body.
-func ruleMatches(i int, body []byte) bool {
-	r := tokenRules[i]
-	if r.re != skCandidate {
-		return r.re.Match(body)
-	}
-	for _, loc := range r.re.FindAllIndex(body, -1) {
-		if isSKKey(body, loc) {
-			return true
-		}
-	}
-	return false
-}
+// The body token rules live in internal/secrets, so artifact bodies and
+// free text are checked against one list.
 
 // sensitiveLocation returns a skipped note when any of the paths lies in
 // a credentials directory or in the COAL data directory, or "". Home and
@@ -202,18 +160,15 @@ func secretRule(in ArtifactInput, body []byte, names ...string) string {
 	for _, n := range names {
 		for _, pat := range deniedNames {
 			if ok, _ := path.Match(pat, strings.ToLower(n)); ok {
+				if nameExempt(pat, strings.ToLower(n)) {
+					continue
+				}
 				return "possible secret: file name matches " + pat
 			}
 		}
 	}
-	inTests := isTestPath(in)
-	for i, r := range tokenRules {
-		if r.notInTests && inTests {
-			continue
-		}
-		if ruleMatches(i, body) {
-			return "possible secret: " + r.name
-		}
+	if rule := secrets.Scan(body, isTestPath(in)); rule != "" {
+		return "possible secret: " + rule
 	}
 	return ""
 }

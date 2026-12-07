@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/spf13/cobra"
@@ -178,6 +179,7 @@ func openCmd() *cobra.Command {
 			if _, err := os.Stat(path); err != nil {
 				return fmt.Errorf("artifact %d (%s): %w", n, art.Title, err)
 			}
+			cleanOpenCopies(a.Store.Dir(), openCopyAge, time.Now())
 			if path, err = viewCopy(a.Store.Dir(), path, art.Title, art.MIME); err != nil {
 				return fmt.Errorf("artifact %d (%s): %w", n, art.Title, err)
 			}

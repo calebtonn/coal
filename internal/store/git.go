@@ -45,7 +45,9 @@ func (s *Store) initGitLocked() error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(s.dir, ".git")); err == nil {
+	gitDir := filepath.Join(s.dir, ".git")
+	if _, err := os.Stat(gitDir); err == nil {
+		os.Chmod(gitDir, 0o700) // older versions left it 0755
 		if added {
 			s.untrackSessions()
 		}
@@ -58,6 +60,7 @@ func (s *Store) initGitLocked() error {
 			return fmt.Errorf("set up history in %s: %w", s.dir, err)
 		}
 	}
+	os.Chmod(gitDir, 0o700)
 	return nil
 }
 
