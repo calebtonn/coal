@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,8 @@ import (
 
 	"github.com/calebtonn/coal/internal/app"
 	"github.com/calebtonn/coal/internal/capture"
+	"github.com/calebtonn/coal/internal/manifest"
+	"github.com/calebtonn/coal/internal/marker"
 	"github.com/calebtonn/coal/internal/metrics"
 	"github.com/calebtonn/coal/internal/queue"
 )
@@ -382,5 +386,67 @@ func TestDrainUsesHookProjectsRoot(t *testing.T) {
 		case withSummarizer && (!strings.Contains(out, "summarized 1 sessions") || st.Summary != "From the summarizer."):
 			t.Errorf("the job was not queued and run: %q, %+v", out, st)
 		}
+	}
+}
+
+// TestHookGitDirWarningGoesToLog proves a hook-path gitdir refusal
+// writes nothing to stderr and does write to logs/coal.log.
+func TestHookGitDirWarningGoesToLog(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	home, project := filepath.Join(base, "coal"), filepath.Join(base, "budget")
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".git"), []byte("gitdir: "+outside+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hookRun(t, home, "", "init")
+	a := openTestApp(t, home)
+	m := manifest.New("x", manifest.SourceUser, manifest.Provenance{Tool: "test"})
+	m.Contexts = []manifest.Context{{Kind: marker.KindRepo, Key: "example.com/o/x"}}
+	must(t, a.Create(m, testOp))
+	a.Close()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldErr, oldLog := os.Stderr, log.Writer()
+	os.Stderr = w
+	log.SetOutput(w)
+	t.Cleanup(func() {
+		os.Stderr = oldErr
+		log.SetOutput(oldLog)
+		marker.SetWarn(nil)
+	})
+
+	payload, _ := json.Marshal(map[string]any{
+		"session_id": "abc", "cwd": project, "hook_event_name": "SessionStart", "source": "startup",
+	})
+	var out bytes.Buffer
+	root := rootCmd()
+	root.SetIn(bytes.NewReader(payload))
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"--home", home, "hook", "session-start"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("hook: %v\n%s", err, out.String())
+	}
+	w.Close()
+	stderr, _ := io.ReadAll(r)
+	if len(stderr) != 0 {
+		t.Errorf("hook wrote to stderr: %s", stderr)
+	}
+	logb, err := os.ReadFile(filepath.Join(home, "logs", "coal.log"))
+	if err != nil {
+		t.Fatalf("hook log: %v", err)
+	}
+	if !strings.Contains(string(logb), "ignoring gitdir") || !strings.Contains(string(logb), "marker:") {
+		t.Errorf("hook log missing the warning:\n%s", logb)
 	}
 }
