@@ -32,18 +32,18 @@ It runs on your machine. The record is a folder of JSON files you can read with 
 
 ## Status
 
-Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make GO=/path/to/go build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20 and #22 are fixed and the other seven are open issues, and a tenth, #31, was found on 2026-11-08 after it; among the open ones three Go test packages fail on macOS (#23, #24, #31). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
+Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23 and #25 are fixed, and a tenth, #31, was found on 2026-11-08 after that run and is also fixed. Four Phase 1 gate bugs remain: #21, #24, #27 and #28; one Go test package fails on macOS (#24). #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 ## Build it
 
-You need Go 1.27 and git. The demo scripts also need GNU bash 4+, GNU coreutils, `jq`, `curl` and `python3`; on macOS, `brew install bash coreutils jq` and put them first on `PATH`. The Makefile looks for Go at `~/.local/go/bin/go`; point `GO=` at yours if it lives elsewhere.
+You need Go 1.27 and git. The demo scripts also need `jq`, `curl` and `python3`; they run under the stock macOS bash 3.2 and BSD tools, so nothing needs installing through Homebrew for them. The Makefile finds Go on `PATH`; pass `GO=/path/to/go` if it is elsewhere.
 
 ```
-make GO=/path/to/go build               # builds .sandbox/bin/coal
-make GO=/path/to/go test                # three packages fail on macOS today (#23, #24, #31)
-SKIP_BUILD=1 make GO=/path/to/go demo   # the five definition-of-done steps in a fresh .sandbox/demo-*/
-SKIP_BUILD=1 DEMO_SKIP_UI=1 make GO=/path/to/go demo   # the same, with the built-UI check (5b) recorded as SKIP (#26)
-make GO=/path/to/go check               # gofmt, vet, the drift tests and the site build; run it before a PR
+make build                              # builds .sandbox/bin/coal
+make test                               # one package fails on macOS today (#24)
+SKIP_BUILD=1 make demo                   # the five definition-of-done steps in a fresh .sandbox/demo-*/
+SKIP_BUILD=1 DEMO_SKIP_UI=1 make demo   # the same, with the built-UI check (5b) recorded as SKIP (#26)
+make check                              # gofmt, vet, the drift tests and the site build; run it before a PR
 ```
 
 Run the binary with `COAL_HOME` set, or pass `--home`:

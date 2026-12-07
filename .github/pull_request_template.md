@@ -6,7 +6,7 @@ One or two sentences. Say what a reviewer should look at first.
 
 ## Checklist
 
-- [ ] `make GO=/path/to/go check` passes locally. If this PR closes an issue listed in `internal/drift/known.txt`, that line is removed.
+- [ ] `make check` passes locally. If this PR closes an issue listed in `internal/drift/known.txt`, that line is removed.
 - [ ] The docs and the site that describe this behavior are updated in this PR, or none describe it.
 - [ ] No decision changed without an ADR in `docs/06-DECISIONS.md` (status Proposed if you are not the maintainer).
 
