@@ -32,6 +32,46 @@ unset COAL_HOME COAL_INSTALL_DIR GOROOT GOPATH GOFLAGS
 step() { printf '\n== %s\n' "$*"; }
 start=$(date +%s)
 
+step "installer refuses unsafe input (nothing may be installed)"
+expect_fail() { # expect_fail <label> <env assignments...>
+	label=$1
+	shift
+	if env "$@" sh "$repo/scripts/install.sh" >"$tmp/neg.out" 2>&1; then
+		echo "installer accepted: $label" >&2
+		exit 1
+	fi
+	echo "refused: $label"
+}
+neg="$tmp/neg-bin"
+expect_fail "http:// to a remote host" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE=http://example.com/x
+expect_fail "user@host trick" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE=http://localhost:80@example.com/x
+expect_fail "ftp://" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE=ftp://example.com/x
+expect_fail "missing directory" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE="$tmp/nope"
+expect_fail "bad COAL_VERSION" COAL_INSTALL_DIR="$neg" COAL_VERSION='v1;rm -rf'
+mkdir "$tmp/tampered"
+cp "$artifacts"/checksums.txt "$artifacts"/*.tar.gz "$tmp/tampered/"
+for f in "$tmp"/tampered/*.tar.gz; do printf x >>"$f"; done
+expect_fail "checksum mismatch" COAL_INSTALL_DIR="$neg" COAL_DOWNLOAD_BASE="$tmp/tampered"
+grep -q 'issues' "$tmp/neg.out"
+[ ! -e "$neg" ] || { echo "a refused install created $neg" >&2; exit 1; }
+
+step "install: relative COAL_INSTALL_DIR, loopback http"
+(cd "$tmp" && python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$artifacts" >"$tmp/http.log" 2>&1 & echo $! >"$tmp/http.pid")
+port=
+i=0
+while [ -z "$port" ] && [ $i -lt 50 ]; do
+	port=$(sed -n 's/.*port \([0-9][0-9]*\).*/\1/p' "$tmp/http.log" | head -1)
+	i=$((i + 1))
+	[ -n "$port" ] || sleep 0.1
+done
+if [ -n "$port" ]; then
+	(cd "$tmp" && COAL_INSTALL_DIR=rel-bin COAL_DOWNLOAD_BASE="http://127.0.0.1:$port" sh "$repo/scripts/install.sh") | tee "$tmp/rel.out"
+	[ -x "$tmp/rel-bin/coal" ]
+else
+	echo "no python3 http server; skipping the loopback http check"
+fi
+kill "$(cat "$tmp/http.pid" 2>/dev/null)" 2>/dev/null || true
+
 step "install: curl | sh equivalent"
 COAL_DOWNLOAD_BASE=$artifacts sh "$repo/scripts/install.sh"
 

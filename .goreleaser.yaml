@@ -38,11 +38,17 @@ archives:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+  extra_files:
+    - glob: scripts/install.sh
 
 # The release is created as a draft, so a failed run never leaves a published
 # half-release and the maintainer decides when it goes live (ADR-021).
 release:
   draft: true
+  # The installer is a release asset, so README can point at
+  # releases/latest/download/install.sh, and checksums.txt lists it.
+  extra_files:
+    - glob: scripts/install.sh
 
 changelog:
   disable: true
