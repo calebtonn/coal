@@ -161,7 +161,7 @@ func forProject(m *manifest.Manifest, root string) bool {
 		return false
 	}
 	for _, c := range m.Contexts {
-		if c.Kind == marker.KindPath && filepath.Clean(c.Key) == root {
+		if c.Kind == marker.KindPath && marker.SamePath(c.Key, root) {
 			return true
 		}
 	}

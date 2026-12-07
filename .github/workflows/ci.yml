@@ -46,10 +46,9 @@ jobs:
       # soft step below; everything else must pass here.
       - name: Test (macOS, packages that must pass)
         if: runner.os == 'macOS'
-        run: go test $(go list ./... | grep -v /node_modules/ | grep -v -E '/(cmd/coal|internal/store)$')
+        run: go test $(go list ./... | grep -v /node_modules/ | grep -v -E '/internal/store$')
 
       # Known darwin failures, each with its issue:
-      #   #31 cmd/coal (the resume tests fail when the project path goes through the /var symlink)
       #   #24 internal/store
       # The PR that closes each issue removes its package from this list and
       # from the exclusion in the step above. When this list is empty, delete
@@ -58,7 +57,7 @@ jobs:
       - name: Test (macOS, known failures)
         if: runner.os == 'macOS'
         continue-on-error: true
-        run: go test ./cmd/coal ./internal/store
+        run: go test ./internal/store
 
       # SKIP_BUILD skips the UI build, which needs Bun and the unpublished
       # ../web-framework checkout (#26). DEMO_SKIP_UI skips the built-UI

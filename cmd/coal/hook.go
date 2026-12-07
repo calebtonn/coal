@@ -83,6 +83,12 @@ func hookCmd() *cobra.Command {
 			if err != nil {
 				return nil
 			}
+			// Marker warnings stay out of the session: they go to
+			// logs/coal.log, the same place as other hook errors.
+			marker.SetWarn(func(format string, args ...any) {
+				hookLog(home, "marker: "+format, args...)
+			})
+			defer marker.SetWarn(nil)
 			out, err := runHook(home, args[0], stdin)
 			if err != nil {
 				hookLog(home, "hook %s: %v", args[0], err)
