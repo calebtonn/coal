@@ -1,5 +1,7 @@
 # COAL status
 
+Updated 2026-12-07. #23 is fixed: the importer resolves symlinks on both sides before it checks that a file is inside the project, so projects under `/tmp` or `/var` on macOS keep their artifacts on import; `internal/importer/claudecode` now passes on macOS and runs in the required macOS step. Two test packages still fail there (#24, #31). The gate week starts when #21, #24, #27, #28 and #31 are closed. #26 stays open but is outside the gate (ADR-020).
+
 Updated 2026-12-07. #25 is fixed: the Makefile finds Go on `PATH`, and the demo scripts run on stock macOS bash 3.2 and BSD tools (`scripts/portable.sh`). The gate week starts when #21, #23, #24, #27, #28 and #31 are closed. #26 stays open but is outside the gate (ADR-020).
 
 Updated 2026-11-09. #22 is fixed: COAL sets the MIME of every extension it classifies from its own table, so a `.md` is `text/markdown` and a `.ts` is TypeScript on every machine; `internal/daemon` now passes on macOS. The gate week starts when #21, #23 to #28 and #31 are closed.
@@ -85,7 +87,7 @@ Try it: `make demo`, or follow `docs/poc/DEMO.md`. The one thing not run at that
 
 ## Next
 
-- Fix the six open gate bugs, one issue and one PR to `main` each: #21, #23, #24, #27, #28 and #31. #26 stays open but is outside the gate (ADR-020).
+- Fix the five open gate bugs, one issue and one PR to `main` each: #21, #24, #27, #28 and #31. #26 stays open but is outside the gate (ADR-020).
 - Then the Phase 1 gate week (T14 in `docs/05-MVP-TASKS.md`), which has not started.
 - Still open from the proof of concept: a Cursor or Codex adapter, and import from chat apps. The opt-in model summarizer landed in M11 as `config.summarizer`. The `CLAUDE.md` purge line (`a1a7969`) is on `main`.
 
