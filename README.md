@@ -27,10 +27,10 @@ It runs on your machine. The record is a folder of JSON files you can read with 
 You do not need Go, Homebrew or an account. You do need to be comfortable typing commands in a terminal: on a Mac, open the Terminal app (press Command-Space, type Terminal); on Linux, open any terminal. Paste this line and press Return:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/calebtonn/coal/main/scripts/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases/latest/download/install.sh | sh
 ```
 
-It works on macOS and Linux, on Intel and ARM chips. It downloads one file, `coal`, from this project's GitHub releases, checks that the download is intact, and puts it in `~/.local/bin` inside your home folder. It does not use `sudo` and changes nothing else on your machine.
+It works on macOS and Linux, on Intel and ARM chips. It downloads one file, `coal`, from this project's GitHub releases, checks that the download is intact (a SHA-256 checksum, which catches a corrupt download but not a tampered release; see `gh attestation verify` below), and puts it in `~/.local/bin` inside your home folder. It does not use `sudo` and changes nothing else on your machine.
 
 **What you will see.** Lines like these, ending in a short "Next" hint:
 
@@ -42,9 +42,11 @@ Installed coal 0.1.0 (go1.27.3) to /Users/you/.local/bin/coal
 
 If it says `~/.local/bin is not on your PATH`, copy the `export PATH=...` line it prints into `~/.zshrc` (Mac) or `~/.bashrc` (Linux), then open a new terminal window. Until you do, type the full path it shows instead of `coal`.
 
-**How you know it worked.** Run `coal version`. It prints `coal 0.1.0` followed by a Go version in brackets. If it prints that, you are done with the install. If the installer says `checksum mismatch`, it installed nothing; try again, and open an issue if it repeats.
+**How you know it worked.** Run `coal version`. It prints `coal 0.1.0` followed by a Go version in brackets. If it prints that, you are done with the install. If the installer says `checksum mismatch`, it installed nothing; run the command again, and [open an issue](https://github.com/calebtonn/coal/issues) if it repeats.
 
-**Options.** `COAL_VERSION=v0.1.0` installs a specific release, `COAL_INSTALL_DIR=/some/folder` changes where it goes (put them before `sh`, as in `curl ... | COAL_VERSION=v0.1.0 sh`). Each release also carries a build attestation: `gh attestation verify <downloaded file> --repo calebtonn/coal` checks that a file was built by this repo's release workflow. The decision behind all this is ADR-021.
+**Options.** `COAL_VERSION=v0.1.0` installs a specific release, `COAL_INSTALL_DIR=/some/folder` changes where it goes (put them before `sh`, as in `curl ... | COAL_VERSION=v0.1.0 sh`). Each release also carries a build attestation, which is the check against a tampered release: if you have the GitHub CLI (`gh`) logged in, the installer runs `gh attestation verify` itself and stops if it fails, and otherwise prints "Provenance not verified". You can run it yourself on any download: `gh attestation verify <file> --repo calebtonn/coal`. The decision behind all this is ADR-021.
+
+**Upgrade, uninstall, and your data.** To upgrade, run the install command again. To uninstall, run `coal adapter uninstall claude-code --settings ~/.claude/settings.json`, remove the `coal` entry from your MCP config, then delete `~/.local/bin/coal`. Neither the installer nor the uninstall ever deletes `~/.coal`, where your record lives. If `coal adapter install` warns that your settings have hooks from another `coal`, it left them alone; the warning says how to remove them.
 
 **Downloading from the releases page in a browser** works, but macOS will refuse to open the unsigned binary ("cannot be verified"). Run `xattr -d com.apple.quarantine coal` on it, or allow it in System Settings, Privacy & Security. The `curl` command above does not hit this. COAL is not yet signed or notarized by Apple.
 
