@@ -1,5 +1,7 @@
 # COAL status
 
+Updated 2026-12-07. #23 is fixed: the importer resolves symlinks on both sides before it checks that a file is inside the project, so projects under `/tmp` or `/var` on macOS keep their artifacts on import; `internal/importer/claudecode` now passes on macOS and runs in the required macOS step. Two test packages still fail there (#24, #31). The gate week starts when #21, #24 to #28 and #31 are closed.
+
 Updated 2026-11-09. #22 is fixed: COAL sets the MIME of every extension it classifies from its own table, so a `.md` is `text/markdown` and a `.ts` is TypeScript on every machine; `internal/daemon` now passes on macOS. The gate week starts when #21, #23 to #28 and #31 are closed.
 
 Updated 2026-11-09. #20 is fixed: after the model or the web UI records state, a later session that only talks fills only empty fields and no longer replaces what is there. The gate week starts when #21 to #28 and #31 are closed.
@@ -83,7 +85,7 @@ Try it: `make demo`, or follow `docs/poc/DEMO.md`. The one thing not run at that
 
 ## Next
 
-- Fix the eight open bugs, one issue and one PR to `main` each: #21, #23 to #28 and #31.
+- Fix the seven open bugs, one issue and one PR to `main` each: #21, #24 to #28 and #31.
 - Then the Phase 1 gate week (T14 in `docs/05-MVP-TASKS.md`), which has not started.
 - Still open from the proof of concept: a Cursor or Codex adapter, and import from chat apps. The opt-in model summarizer landed in M11 as `config.summarizer`. The `CLAUDE.md` purge line (`a1a7969`) is on `main`.
 
