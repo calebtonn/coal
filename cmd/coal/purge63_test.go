@@ -95,7 +95,7 @@ func TestCleanOpenCopies(t *testing.T) {
 	staleTemp := file(".open-12345", old)
 	freshCopy := file("deadbeef-notes.txt", now.Add(-time.Hour))
 	other := file("notes-old.txt", old)           // not coal open's naming
-	upperHex := file("0A1B2C3D-budget.html", old) // viewCopy writes lowercase hex only
+	upperHex := file("0A1B2C3D-report.html", old) // viewCopy writes lowercase hex only; a distinct name, because APFS folds case
 	work := filepath.Join(tmp, "summarizer-abc123", "0a1b2c3d-work.txt")
 	must(t, os.WriteFile(work, []byte("x"), 0o600))
 	must(t, os.Chtimes(work, old, old))
