@@ -11,8 +11,8 @@ Everything runs inside the repo's `.sandbox/` directory. Nothing touches `~/.coa
 Build once, then run the same script CI runs:
 
 ```
-make GO=/path/to/go build
-SKIP_BUILD=1 DEMO_SKIP_UI=1 make GO=/path/to/go demo
+make build
+SKIP_BUILD=1 DEMO_SKIP_UI=1 make demo
 ```
 
 You see a heading, a few detail lines, and a PASS, FAIL, or SKIP line for each step. Steps 1, 2, 3a, 3b, 4, and 5a should PASS. Step 5b, "the UI is built", is SKIP. The script exits 0 when nothing FAILs. It leaves a fresh `.sandbox/demo-<timestamp>/` with the saved work inside it.
@@ -23,10 +23,10 @@ The rest of this page is those four steps, typed out, so you can point at each l
 
 ## Before you start
 
-You need Go 1.27, git, GNU bash 4+, GNU coreutils (`realpath -m`), `jq`, `curl`, and `python3`. On macOS, `brew install bash coreutils jq` and put them first on `PATH` (#25).
+You need Go 1.27 and git. The demo scripts also need `jq`, `curl` and `python3`; they run under the stock macOS bash 3.2 and BSD tools, so nothing needs installing through Homebrew for them. The Makefile finds Go on `PATH`; pass `GO=/path/to/go` if it is elsewhere.
 
 ```
-make GO=/path/to/go build
+make build
 export COAL_HOME=$PWD/.sandbox/coal
 export PATH="$PWD/.sandbox/bin:$PATH"
 coal init
@@ -129,7 +129,7 @@ COAL: Build me a household budget tracker as a single HTML page. Next: add CSV e
 
 The model is told to open its first reply by offering, in one sentence, to continue from that next step. The checked demo proves the banner by running `coal hook session-start` on the recorded second session (step 3a).
 
-Today this needs a terminal and this project directory, plus either `coal resume` (which needs `claude` on `PATH`) or the Claude Code hooks. On macOS, a project path that goes through the `/var` symlink can miss the record until #31 is fixed.
+Today this needs a terminal and this project directory, plus either `coal resume` (which needs `claude` on `PATH`) or the Claude Code hooks. Resume finds the record when the project path goes through a symlink.
 
 Consumer path: you open the same work and the next step is on screen before you do anything, with no terminal. A menu bar or a launcher such as Raycast is later (issue #46).
 
