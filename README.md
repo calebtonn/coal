@@ -24,13 +24,36 @@ It runs on your machine. The record is a folder of JSON files you can read with 
 
 ## Install
 
-On macOS or Linux, amd64 or arm64, with no Go toolchain and no sudo:
+You do not need Go, Homebrew or an account. You do need to be comfortable typing commands in a terminal: on a Mac, open the Terminal app (press Command-Space, type Terminal); on Linux, open any terminal. Paste this line and press Return:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/calebtonn/coal/main/scripts/install.sh | sh
 ```
 
-The script downloads the latest release from GitHub, checks its SHA-256 against `checksums.txt`, and puts `coal` in `~/.local/bin`. If that directory is not on your `PATH` it prints the line to add. `COAL_VERSION=v0.1.0` installs a specific release and `COAL_INSTALL_DIR=/some/dir` changes the directory. The decision is ADR-021. The installer works from the first tagged release, and there is none yet; until then, build from source (below).
+It works on macOS and Linux, on Intel and ARM chips. It downloads one file, `coal`, from this project's GitHub releases, checks that the download is intact, and puts it in `~/.local/bin` inside your home folder. It does not use `sudo` and changes nothing else on your machine.
+
+**What you will see.** Lines like these, ending in a short "Next" hint:
+
+```
+Installing coal for darwin/arm64
+Checksum OK (coal_0.1.0_darwin_arm64.tar.gz)
+Installed coal 0.1.0 (go1.27.3) to /Users/you/.local/bin/coal
+```
+
+If it says `~/.local/bin is not on your PATH`, copy the `export PATH=...` line it prints into `~/.zshrc` (Mac) or `~/.bashrc` (Linux), then open a new terminal window. Until you do, type the full path it shows instead of `coal`.
+
+**How you know it worked.** Run `coal version`. It prints `coal 0.1.0` followed by a Go version in brackets. If it prints that, you are done with the install. If the installer says `checksum mismatch`, it installed nothing; try again, and open an issue if it repeats.
+
+**Options.** `COAL_VERSION=v0.1.0` installs a specific release, `COAL_INSTALL_DIR=/some/folder` changes where it goes (put them before `sh`, as in `curl ... | COAL_VERSION=v0.1.0 sh`). Each release also carries a build attestation: `gh attestation verify <downloaded file> --repo calebtonn/coal` checks that a file was built by this repo's release workflow. The decision behind all this is ADR-021.
+
+**Downloading from the releases page in a browser** works, but macOS will refuse to open the unsigned binary ("cannot be verified"). Run `xattr -d com.apple.quarantine coal` on it, or allow it in System Settings, Privacy & Security. The `curl` command above does not hit this. COAL is not yet signed or notarized by Apple.
+
+**Still developer-only today.** The install itself is one command, but using COAL afterwards is not yet for everyone. What is missing:
+
+- It runs in a terminal. There is no app, no `.pkg` installer and no window to click; the web page at `http://127.0.0.1:4242` is a placeholder in releases.
+- Capturing your Claude Code sessions means running a command that edits Claude Code's `settings.json`, and connecting Claude Desktop or Cursor means pasting JSON into their config file (`coal init` prints it for you).
+- Homebrew is not offered yet. Windows has no build.
+- There is no tagged release yet, so the install command fails with an error about the latest release until the first one is published. Until then, build from source (below).
 
 ## Quickstart: your first recorded manifest
 

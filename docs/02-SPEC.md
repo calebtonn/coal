@@ -89,7 +89,7 @@ A file or URI produced during a session. Registered artifacts are copied into co
 
 One binary. `--home <dir>` on any command overrides `COAL_HOME` and `~/.coal`. Ids may be given as a unique prefix of 8 or more characters.
 
-- `coal init` creates the data directory and config if they do not exist
+- `coal init` creates the data directory and config if they do not exist, then prints the next steps: the `coal adapter install claude-code --settings` command and the MCP server JSON for the running binary
 - `coal serve [--port 4242]` runs the daemon and web UI in the foreground on `127.0.0.1`
 - `coal add --intent "..." [--goal "..."] [--status s] [--tag t]... [--artifact path]...` records a manifest in your own words
 - `coal find [query...] [--status s] [--limit n] [--json]` searches; with no query, lists manifests newest first. Prints a table: id, summary, status, last activity, artifact count, with a snippet line under each row. `--json` prints an array of rows in the API shape

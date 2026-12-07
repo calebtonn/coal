@@ -39,5 +39,10 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+# The release is created as a draft, so a failed run never leaves a published
+# half-release and the maintainer decides when it goes live (ADR-021).
+release:
+  draft: true
+
 changelog:
   disable: true
