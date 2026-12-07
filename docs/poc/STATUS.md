@@ -1,8 +1,9 @@
 # COAL status
 
-Updated 2026-12-07. #31 is fixed: the marker match resolves symlinks on both the working directory and the stored path key, and a path that no longer exists resolves through its deepest existing ancestor, so `coal resume` finds the record when the project path goes through `/var` on macOS. `cmd/coal` now passes on macOS, which leaves one failing package (#24).
+Updated 2026-12-07. #24 is fixed, together with #55, #58 and #64. The sensitive-location check now compares both the spelled and the symlink-resolved home, refuses a sensitive path by name before it touches the file system, covers the macOS Library credential directories and `/private/etc`, and matches without regard to case; `internal/store` passes on macOS and runs in the hard CI step. The COAL data dir is now a sensitive location, so `config.json` and its salt cannot be registered by any route (#55). Path registrations over MCP and the daemon API are confined by default to folders where COAL already has a verified `.coal` marker (a regular file you own that names a record in the store with a path context in that folder, outside home, `/` and the data dir); a path context a tool recorded authorizes nothing, so `coal_record_intent` with a chosen cwd cannot open a folder. `coal add --artifact` from a terminal is the override (#58). A file with more than one hard link is recorded as skipped, and more credential folders and the macOS `/System/Volumes/Data` prefix are covered. A file is opened once, without following a final link, and read from the open descriptor, so a file swapped for a link after the checks is caught; on Linux a swapped parent directory is caught too (#64). With #23, #25 and #31 also fixed, no test package fails on macOS any more, and the gate week starts when #21, #27 and #28 are closed (#26 is not a gate bug, ADR-020).
+Updated 2026-12-07. #31 is fixed: the marker match resolves symlinks on both the working directory and the stored path key, and a path that no longer exists resolves through its deepest existing ancestor, so `coal resume` finds the record when the project path goes through `/var` on macOS. `cmd/coal` now passes on macOS, and with #24 also fixed, no test package fails on macOS any more.
 
-Updated 2026-12-07. #23 is fixed: the importer resolves symlinks on both sides before it checks that a file is inside the project, so projects under `/tmp` or `/var` on macOS keep their artifacts on import; `internal/importer/claudecode` now passes on macOS and runs in the required macOS step. Two test packages still fail there (#24, #31). The gate week starts when #21, #24, #27, #28 and #31 are closed. #26 stays open but is outside the gate (ADR-020).
+Updated 2026-12-07. #23 is fixed: the importer resolves symlinks on both sides before it checks that a file is inside the project, so projects under `/tmp` or `/var` on macOS keep their artifacts on import; `internal/importer/claudecode` now passes on macOS and runs in the required macOS step. One test package still failed there at the time (#31). #26 stays open but is outside the gate (ADR-020).
 
 Updated 2026-12-07. #25 is fixed: the Makefile finds Go on `PATH`, and the demo scripts run on stock macOS bash 3.2 and BSD tools (`scripts/portable.sh`). The gate week starts when #21, #23, #24, #27, #28 and #31 are closed. #26 stays open but is outside the gate (ADR-020).
 
@@ -89,7 +90,7 @@ Try it: `make demo`, or follow `docs/poc/DEMO.md`. The one thing not run at that
 
 ## Next
 
-- Fix the four open gate bugs, one issue and one PR to `main` each: #21, #24, #27 and #28. #26 stays open but is outside the gate (ADR-020).
+- Fix the three open gate bugs, one issue and one PR to `main` each: #21, #27 and #28. #26 stays open but is outside the gate (ADR-020).
 - Then the Phase 1 gate week (T14 in `docs/05-MVP-TASKS.md`), which has not started.
 - Still open from the proof of concept: a Cursor or Codex adapter, and import from chat apps. The opt-in model summarizer landed in M11 as `config.summarizer`. The `CLAUDE.md` purge line (`a1a7969`) is on `main`.
 

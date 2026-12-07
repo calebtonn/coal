@@ -21,7 +21,7 @@ func TestPurge(t *testing.T) {
 	m2 := manifest.New("Another page", manifest.SourceUser, manifest.Provenance{Tool: "test"})
 	must(t, a.Create(m1, testOp))
 	must(t, a.Create(m2, testOp))
-	in := store.ArtifactInput{Path: page, Producer: manifest.Provenance{Tool: "test"}}
+	in := store.ArtifactInput{Path: page, Unconfined: true, Producer: manifest.Provenance{Tool: "test"}}
 	v1, err := a.RegisterArtifact(m1.ID, in, testOp)
 	must(t, err)
 	_, err = a.RegisterArtifact(m2.ID, in, testOp)
