@@ -154,7 +154,7 @@ Short form. Add a new entry for any decision that changes the shape of the syste
 
 **Consequences.** Identity for coding work is deterministic and needs no model. Chat work has no directory and still relies on grouping (ADR-012). COAL writes a file into user projects, which some people will not want, so `markers: "project" | "none"` is a setting, with `none` falling back to `contexts[]` path matching.
 
-**In the code.** `internal/marker/marker.go` finds the project root, writes and reads the .coal file and lists it in the repo's exclude file; `internal/marker/match.go` matches a directory to a manifest. `internal/fold/fold.go` writes the marker on first capture and reads the markers setting from `internal/fold/config.go`. `cmd/coal/new.go` is coal new, which adds a second manifest to a marker. The AGENTS.md or CLAUDE.md line is not implemented.
+**In the code.** `internal/marker/marker.go` finds the project root, writes and reads the .coal file and lists it in the repo's exclude file; `internal/marker/match.go` matches a directory to a manifest, comparing path keys after symlink resolution on both sides, so a key stored through a symlink still matches. `internal/fold/fold.go` writes the marker on first capture and reads the markers setting from `internal/fold/config.go`. `cmd/coal/new.go` is coal new, which adds a second manifest to a marker. The AGENTS.md or CLAUDE.md line is not implemented.
 
 ## ADR-014: Keep history of manifest changes
 

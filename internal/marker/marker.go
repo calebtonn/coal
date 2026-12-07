@@ -35,16 +35,34 @@ type markerFile struct {
 	Manifests []string `json:"manifests,omitempty"`
 }
 
-// resolve makes p absolute and resolves symlinks, falling back to the
-// cleaned absolute path when p does not exist.
+// resolve makes p absolute and resolves symlinks. When p does not
+// exist it resolves the deepest existing ancestor and re-appends the
+// missing remainder, so a path through a symlink resolves the same way
+// whether or not the leaf is still there. When nothing resolves it
+// returns the cleaned absolute path.
 func resolve(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
+	p = filepath.Clean(p)
+	rest := ""
+	for cur := p; ; {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
 	}
-	return filepath.Clean(p)
+}
+
+// SamePath reports whether a and b name the same location once symlinks
+// are resolved on both sides.
+func SamePath(a, b string) bool {
+	return resolve(a) == resolve(b)
 }
 
 // ProjectRoot returns the git top level at or above cwd, found by

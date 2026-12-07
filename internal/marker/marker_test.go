@@ -49,6 +49,91 @@ func sandbox(t *testing.T) string {
 	return mkdir(t, t.TempDir())
 }
 
+// symlinked returns a resolved real directory and a symlink to it, or
+// skips the test when symlinks cannot be made.
+func symlinked(t *testing.T) (base, real, link string) {
+	t.Helper()
+	base = sandbox(t)
+	real = mkdir(t, base, "real")
+	link = filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	return base, real, link
+}
+
+func TestMatchSymlinkedKey(t *testing.T) {
+	_, real, link := symlinked(t)
+	proj := mkdir(t, real, "proj")
+	sub := mkdir(t, proj, "src")
+	sibling := mkdir(t, real, "proj2")
+	m := man(manifest.StatusActive, pathCtx(filepath.Join(link, "proj")))
+	cands := []*manifest.Manifest{m}
+
+	for name, cwd := range map[string]string{
+		"real path":    proj,
+		"via symlink":  filepath.Join(link, "proj"),
+		"subdir":       sub,
+		"subdir, link": filepath.Join(link, "proj", "src"),
+	} {
+		if Match(cwd, cands) != m {
+			t.Errorf("%s: no match for %s", name, cwd)
+		}
+	}
+	for _, cwd := range []string{sibling, filepath.Join(link, "proj2"), real} {
+		if Match(cwd, cands) != nil {
+			t.Errorf("%s matched a key that is only a path prefix", cwd)
+		}
+	}
+
+	// A symlink inside the project that points outside it does not put
+	// the target in the project: matching follows where cwd really is.
+	outside := mkdir(t, sandbox(t), "outside")
+	if err := os.Symlink(outside, filepath.Join(proj, "out")); err == nil {
+		if Match(filepath.Join(proj, "out"), cands) != nil {
+			t.Error("a symlink out of the project matched the project")
+		}
+	}
+
+	// The key goes through the symlink to a directory that is gone.
+	gone := man(manifest.StatusActive, pathCtx(filepath.Join(link, "gone")))
+	cands = []*manifest.Manifest{gone}
+	for _, cwd := range []string{filepath.Join(real, "gone"), filepath.Join(link, "gone"), filepath.Join(real, "gone", "x")} {
+		if Match(cwd, cands) != gone {
+			t.Errorf("gone key: no match for %s", cwd)
+		}
+	}
+	if Match(filepath.Join(real, "gone2"), cands) != nil {
+		t.Error("gone key matched a sibling")
+	}
+
+	// A key stored resolved matches a cwd given through the symlink.
+	res := man(manifest.StatusActive, pathCtx(proj))
+	if Match(filepath.Join(link, "proj", "src"), []*manifest.Manifest{res}) != res {
+		t.Error("resolved key did not match a cwd through the symlink")
+	}
+}
+
+func TestSamePathAndResolve(t *testing.T) {
+	_, real, link := symlinked(t)
+	proj := mkdir(t, real, "proj")
+	if !SamePath(link, real) || !SamePath(filepath.Join(link, "proj")+"/", proj) {
+		t.Error("symlink and target are not the same path")
+	}
+	if SamePath(real, proj) || SamePath(filepath.Join(link, "proj2"), proj) {
+		t.Error("different paths reported the same")
+	}
+	if got, want := resolve(filepath.Join(link, "no", "such", "dir")), filepath.Join(real, "no", "such", "dir"); got != want {
+		t.Errorf("resolve with missing tail = %q, want %q", got, want)
+	}
+	if got, want := resolve(filepath.Join(link, "proj", "..", "x")), filepath.Join(real, "x"); got != want {
+		t.Errorf("resolve = %q, want %q", got, want)
+	}
+	if !SamePath(filepath.Join(link, "gone"), filepath.Join(real, "gone")) {
+		t.Error("missing leaf through a symlink is not the same path")
+	}
+}
+
 func TestNormalizeRemote(t *testing.T) {
 	for in, want := range map[string]string{
 		"git@GitHub.com:Owner/Repo.git":               "github.com/Owner/Repo",

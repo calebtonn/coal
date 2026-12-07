@@ -9,7 +9,7 @@ import (
 
 // Match picks the manifest a session in cwd belongs to, from the active
 // and paused candidates (ADR-013, #4). In order: the manifest named by
-// the nearest marker that names a candidate; a path context the resolved cwd is at or under,
+// the nearest marker that names a candidate; a path context the cwd is at or under (symlinks resolved on both sides),
 // longest key first; a repo context equal to cwd's origin remote. A
 // path key at or above the home directory never matches, so a session
 // in ~ or / attaches to nothing by path. Ties go to the most recently
@@ -46,7 +46,7 @@ func Match(cwd string, candidates []*manifest.Manifest) *manifest.Manifest {
 			if c.Kind != KindPath || !filepath.IsAbs(c.Key) {
 				continue
 			}
-			key := filepath.Clean(c.Key)
+			key := resolve(filepath.Clean(c.Key))
 			if Unanchored(key) {
 				continue
 			}
