@@ -271,20 +271,6 @@ func TestRebuildMatchesIncremental(t *testing.T) {
 	}
 }
 
-func TestSchemaVersionMismatchRecreates(t *testing.T) {
-	ix, path := open(t)
-	must(t, ix.Upsert(mk("budget", "user", "2026-11-01T00:00:00Z")))
-	_, err := ix.db.Exec(`UPDATE meta SET value = 'old' WHERE key = 'schema'`)
-	must(t, err)
-	must(t, ix.Close())
-	again, err := Open(path)
-	must(t, err)
-	defer again.Close()
-	if n, _ := again.Count(); n != 0 {
-		t.Errorf("stale schema kept %d rows", n)
-	}
-}
-
 func TestConcurrentOpen(t *testing.T) {
 	_, path := open(t)
 	other, err := Open(path)

@@ -1,7 +1,9 @@
 package index
 
 import (
+	"bytes"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -100,5 +102,96 @@ func TestNeedsUpgrade(t *testing.T) {
 	must(t, err)
 	if n, err := NeedsUpgrade(cur); n || err == nil {
 		t.Errorf("locked: %v %v", n, err)
+	}
+}
+
+// writeFakeOld makes a database at path with the given setup statements,
+// holding a fake secret, closed cleanly.
+func writeFakeOld(t *testing.T, path string, stmts ...string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path)
+	must(t, err)
+	for _, q := range stmts {
+		_, err := db.Exec(q)
+		must(t, err)
+	}
+	must(t, db.Close())
+}
+
+// Open never migrates an old index in place: it returns ErrNeedsUpgrade and
+// the file is byte-for-byte what it was.
+func TestOpenNeverMigratesOldIndex(t *testing.T) {
+	secret := "AKIA" + "IOSFODNN7EXAMPLE"
+	docs := `CREATE TABLE docs(id TEXT PRIMARY KEY, summary TEXT)`
+	cases := map[string][]string{
+		"version2": {
+			`CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)`,
+			`INSERT INTO meta VALUES('schema','2')`,
+			docs,
+			`INSERT INTO docs VALUES('a','key ` + secret + `')`,
+			`CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, summary)`,
+			`INSERT INTO fts(id, summary) VALUES('a','key ` + secret + `')`,
+		},
+		"nometa": {
+			docs,
+			`INSERT INTO docs VALUES('a','key ` + secret + `')`,
+			`CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, summary)`,
+			`INSERT INTO fts(id, summary) VALUES('a','key ` + secret + `')`,
+		},
+	}
+	for name, stmts := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "index.db")
+			writeFakeOld(t, path, stmts...)
+			before, err := os.ReadFile(path)
+			must(t, err)
+			ix, err := Open(path)
+			if ix != nil {
+				ix.Close()
+			}
+			if !errors.Is(err, ErrNeedsUpgrade) {
+				t.Fatalf("Open: %v, want ErrNeedsUpgrade", err)
+			}
+			after, err := os.ReadFile(path)
+			must(t, err)
+			if !bytes.Equal(before, after) {
+				t.Error("Open changed an old index file")
+			}
+			for _, sfx := range Sidecars {
+				if _, err := os.Lstat(path + sfx); err == nil {
+					t.Errorf("Open created %s", sfx)
+				}
+			}
+		})
+	}
+}
+
+// An empty file is initialized normally.
+func TestOpenInitializesEmptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	must(t, os.WriteFile(path, nil, 0o600))
+	ix, err := Open(path)
+	must(t, err)
+	must(t, ix.Close())
+}
+
+// SetAside zeroes the files it moves and never writes through a link.
+func TestSetAsideZeroesAndSkipsLinks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "index.db")
+	must(t, os.WriteFile(path, []byte("old secret text"), 0o600))
+	outside := filepath.Join(t.TempDir(), "victim")
+	must(t, os.WriteFile(outside, []byte("keep me"), 0o600))
+	must(t, os.Symlink(outside, path+"-wal"))
+	moved, err := SetAside(path)
+	must(t, err)
+	if len(moved) != 2 {
+		t.Fatalf("moved %v", moved)
+	}
+	if b, _ := os.ReadFile(moved[0]); bytes.Contains(b, []byte("secret")) || len(b) != 15 {
+		t.Errorf("set-aside file not zeroed: %q", b)
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "keep me" {
+		t.Errorf("symlink target changed: %q", b)
 	}
 }

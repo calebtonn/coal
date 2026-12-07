@@ -20,8 +20,10 @@ import (
 	"github.com/calebtonn/coal/internal/manifest"
 )
 
-// schemaVersion changes whenever the tables below change. A mismatch
-// drops and recreates everything, since the index is derived.
+// schemaVersion changes whenever the tables below change. Open never
+// migrates a file at another version in place: it returns ErrNeedsUpgrade
+// and leaves the file alone, since the index is derived and is rebuilt into
+// a new file.
 //
 // Version 3 is the first whose rows were all built from redacted
 // manifests (ADR-023). An index at an older version may hold credentials,
@@ -45,8 +47,54 @@ type Index struct {
 	db *sql.DB
 }
 
-// Open opens or creates the index at path.
+// ErrNeedsUpgrade is returned by Open for an existing index that was written
+// at another schema version, or that has no schema row. Open leaves such a
+// file untouched: dropping its tables would leave the old text in free pages.
+var ErrNeedsUpgrade = errors.New("the search index was written by an older version of COAL and must be rebuilt from your manifests; run `coal reindex`, or start any coal command and COAL sets it aside and rebuilds it")
+
+// isOldIndex reports whether path is a non-empty database that is not at
+// the current schema version. A missing or empty file is not. A file that is
+// not a database (IsCorrupt) is not either: Open reports that itself. Any
+// other probe error is returned. It never writes.
+func isOldIndex(path string) (bool, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if st.Mode().IsRegular() && st.Size() == 0 {
+		return false, nil
+	}
+	need, err := NeedsUpgrade(path)
+	if err != nil || !need {
+		return false, err
+	}
+	// No meta table or row: old only if the file holds some other table.
+	var v string
+	if err := probe(path, `SELECT value FROM meta WHERE key = 'schema'`, &v); err == nil {
+		return true, nil // a version was read and differs
+	}
+	var n int
+	if err := probe(path, `SELECT count(*) FROM sqlite_master`, &n); err != nil {
+		if IsCorrupt(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// Open opens or creates the index at path. An existing index at another
+// schema version is not migrated: Open returns ErrNeedsUpgrade and the file
+// is not changed.
 func Open(path string) (*Index, error) {
+	if old, err := isOldIndex(path); err != nil {
+		return nil, fmt.Errorf("open index %s: %w", path, err)
+	} else if old {
+		return nil, fmt.Errorf("open index %s: %w", path, ErrNeedsUpgrade)
+	}
 	// The index holds manifest text: create it 0600 (SQLite gives its -wal
 	// and -shm files the same mode) and tighten an older, wider one.
 	// A symlink or a hard-linked file is never chmodded: it may belong to
@@ -91,10 +139,15 @@ func (ix *Index) migrate() error {
 		return err
 	}
 	if v != schemaVersion {
-		for _, t := range []string{"meta", "docs", "fts"} {
-			if _, err := tx.Exec(`DROP TABLE IF EXISTS ` + t); err != nil {
-				return err
-			}
+		// Nothing is dropped. A version that differs, or tables with no
+		// schema row, is an old index (another process may have made it
+		// since Open looked); only an empty database is initialized.
+		var n int
+		if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master`).Scan(&n); err != nil {
+			return err
+		}
+		if v != "" || n > 0 {
+			return ErrNeedsUpgrade
 		}
 	}
 	if _, err := tx.Exec(schema); err != nil {
@@ -125,13 +178,8 @@ func NeedsUpgrade(path string) (bool, error) {
 		}
 		return false, err
 	}
-	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(%d)", path, upgradeBusyMS))
-	if err != nil {
-		return false, err
-	}
-	defer db.Close()
 	var v string
-	err = db.QueryRow(`SELECT value FROM meta WHERE key = 'schema'`).Scan(&v)
+	err := probe(path, `SELECT value FROM meta WHERE key = 'schema'`, &v)
 	switch {
 	case err == nil:
 		return v != schemaVersion, nil
@@ -142,6 +190,44 @@ func NeedsUpgrade(path string) (bool, error) {
 	default:
 		return false, err
 	}
+}
+
+// probeOnce runs a one-row query on a fresh connection with the given mode.
+func probeOnce(path, mode, query string, dest ...any) error {
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=%s&_pragma=busy_timeout(%d)", path, mode, upgradeBusyMS))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.QueryRow(query).Scan(dest...)
+}
+
+// probe runs a one-row query on a read-only connection. SQLite cannot roll
+// back a hot journal on a read-only connection (SQLITE_READONLY_ROLLBACK,
+// 776), so for that error alone, and only when the file and its sidecars are
+// plain single-link files, it retries read-write, without changing the
+// journal mode, so SQLite can finish the rollback. A symlink, a hard link or
+// any other error is returned and nothing is written.
+func probe(path, query string, dest ...any) error {
+	err := probeOnce(path, "ro", query, dest...)
+	var se *sqlite.Error
+	if !errors.As(err, &se) || se.Code() != 776 {
+		return err
+	}
+	for _, sfx := range append([]string{""}, Sidecars...) {
+		lst, lerr := os.Lstat(path + sfx)
+		if errors.Is(lerr, os.ErrNotExist) {
+			continue
+		}
+		sys, ok := lst.Sys().(*syscall.Stat_t)
+		if lerr != nil || !lst.Mode().IsRegular() || !ok || uint64(sys.Nlink) != 1 {
+			return err
+		}
+	}
+	if rerr := probeOnce(path, "rw", query, dest...); rerr != nil {
+		return rerr
+	}
+	return nil
 }
 
 // OpenNew creates a new index file at path with mode 0600, which SQLite
@@ -284,13 +370,18 @@ func IsCorrupt(err error) bool {
 	return code == 11 || code == 26
 }
 
-// SetAside renames path and its -wal and -shm files to
+// SetAside overwrites path and its -wal, -shm and -journal files with zeros
+// (see Scrub) and renames them to
 // <name>.broken.<stamp>, so a fresh index can be created in its place.
 // Nothing is deleted. It returns the new names.
 func SetAside(path string) ([]string, error) {
 	stamp := time.Now().UTC().Format("20060102T150405Z")
 	var moved []string
-	for _, sfx := range []string{"", "-wal", "-shm"} {
+	for _, sfx := range []string{"", "-wal", "-shm", "-journal"} {
+		// Zero the file before it is renamed, so the set-aside copy holds no
+		// old text. Scrub skips a symlink or hard-linked file; the rename
+		// then moves the link itself and never follows it.
+		Scrub(path + sfx)
 		dst := path + ".broken." + stamp + sfx
 		err := os.Rename(path+sfx, dst)
 		if errors.Is(err, os.ErrNotExist) {

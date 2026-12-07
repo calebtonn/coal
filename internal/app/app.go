@@ -8,9 +8,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"modernc.org/sqlite"
 
 	"github.com/calebtonn/coal/internal/index"
 	"github.com/calebtonn/coal/internal/manifest"
@@ -46,25 +49,22 @@ func Open(home string, opts ...store.Option) (*App, error) {
 		// rows leaves the old text in the file's free pages. Set it aside
 		// (renamed, not deleted) and let a fresh index be built below.
 		s.Log("index: upgrade failed: %v", err)
-		// Only an index that is confirmed to be at another version is set
-		// aside. A probe error (busy, locked, permission) touches nothing.
-		if need, nerr := index.NeedsUpgrade(path); nerr != nil {
-			s.Log("index: not touching %s: %v", path, nerr)
-		} else if need {
-			// Zero it first, so the file set aside holds no old text.
-			scrubFiles(s, path, true)
-			moved, merr := index.SetAside(path)
-			if merr != nil {
-				return nil, errors.Join(err, merr)
-			}
-			s.Log("index: moved the old index %v aside; it may hold old text, delete it once checked", moved)
+		if err := setAsideOld(s, path, err); err != nil {
+			return nil, err
 		}
 	}
 	cleanRebuilds(s, path)
 	ix, err := index.Open(path)
-	if err != nil && index.IsCorrupt(err) {
-		// The sidecars of a corrupt index may hold old text too.
-		scrubFiles(s, path, false)
+	if errors.Is(err, index.ErrNeedsUpgrade) {
+		if err := setAsideOld(s, path, err); err != nil {
+			return nil, err
+		}
+		ix, err = index.Open(path)
+	} else if err != nil && index.IsCorrupt(err) {
+		// The file and its sidecars may hold old text: zero them, then set
+		// them aside (SetAside zeroes again; a symlink or hard link is never
+		// written through).
+		scrubFiles(s, path, true)
 		moved, merr := index.SetAside(path)
 		if merr != nil {
 			return nil, errors.Join(err, merr)
@@ -73,7 +73,7 @@ func Open(home string, opts ...store.Option) (*App, error) {
 		ix, err = index.Open(path)
 	}
 	if err != nil {
-		return nil, err
+		return nil, indexOpenError(path, err)
 	}
 	a := &App{Store: s, Index: ix}
 	if err := a.rebuildIfEmpty(); err != nil {
@@ -81,6 +81,37 @@ func Open(home string, opts ...store.Option) (*App, error) {
 		return nil, err
 	}
 	return a, nil
+}
+
+// indexOpenError turns an index error into a message the user can act on.
+func indexOpenError(path string, err error) error {
+	var se *sqlite.Error
+	if errors.As(err, &se) && (se.Code()&0xff == 5 || se.Code()&0xff == 6) {
+		return fmt.Errorf("the search index %s is in use by another process; try again in a moment: %w", path, err)
+	}
+	return fmt.Errorf("the search index %s could not be checked or opened. Move %s and its -wal, -shm and -journal files aside, then run `coal reindex`. The index is rebuilt from manifests/ and nothing is lost: %w", path, filepath.Base(path), err)
+}
+
+// setAsideOld zeroes and sets aside an index that is confirmed to be at
+// another schema version, so a fresh one is built from manifests/. A probe
+// error (busy, locked, permission) touches nothing and returns nil: the
+// caller's next index.Open reports the problem.
+func setAsideOld(s *store.Store, path string, cause error) error {
+	need, nerr := index.NeedsUpgrade(path)
+	if nerr != nil {
+		s.Log("index: not touching %s: %v", path, nerr)
+		return nil
+	}
+	if !need {
+		return nil
+	}
+	scrubFiles(s, path, true)
+	moved, merr := index.SetAside(path)
+	if merr != nil {
+		return fmt.Errorf("the old search index %s could not be set aside (%v); move it away and run coal again: %w", path, merr, cause)
+	}
+	s.Log("index: the old search index was set aside as %v and is being rebuilt from your manifests; nothing is lost, and the set-aside files can be deleted", moved)
+	return nil
 }
 
 // upgradeIndex replaces an index.db written at an older schema version.
@@ -149,9 +180,35 @@ func upgradeIndex(s *store.Store, path string) error {
 		cleanup()
 		return err
 	}
+	// These sidecars belong to the replaced file. Remove a symlink itself, or
+	// a plain single-link file after zeroing it; skip anything else.
 	for _, sfx := range index.Sidecars {
-		if err := os.Remove(path + sfx); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		p := path + sfx
+		st, err := os.Lstat(p)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				s.Log("index: not removing %s: %v", p, err)
+			}
+			continue
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			// Removes the link, never its target.
+			if err := os.Remove(p); err != nil {
+				s.Log("index: not removing %s: %v", p, err)
+			}
+			continue
+		}
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		if !st.Mode().IsRegular() || !ok || uint64(sys.Nlink) != 1 {
+			s.Log("index: not removing %s: not a plain single-link file; move it aside, or SQLite may use it as a sidecar of the new index", p)
+			continue
+		}
+		if r := index.Scrub(p); r != "" {
+			s.Log("index: not removing %s", r)
+			continue
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.Log("index: not removing %s: %v", p, err)
 		}
 	}
 	s.Log("index: rebuilt into a new file for schema upgrade: %d manifests", len(ms))
