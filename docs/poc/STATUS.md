@@ -1,6 +1,6 @@
 # COAL status
 
-Updated 2026-12-07. #23 is fixed: the importer resolves symlinks on both sides before it checks that a file is inside the project, so projects under `/tmp` or `/var` on macOS keep their artifacts on import; `internal/importer/claudecode` now passes on macOS and runs in the required macOS step. Two test packages still fail there (#24, #31). The gate week starts when #21, #24 to #28 and #31 are closed.
+Updated 2026-12-07. #23 is fixed: the importer resolves symlinks on both sides before it checks that a file is inside the project, so projects under `/tmp` or `/var` on macOS keep their artifacts on import; `internal/importer/claudecode` now passes on macOS and runs in the required macOS step. Two test packages still fail there (#24, #31). The gate week starts when #21, #24, #25, #27, #28 and #31 are closed (#26 is not a gate bug, ADR-020).
 
 Updated 2026-11-09. #22 is fixed: COAL sets the MIME of every extension it classifies from its own table, so a `.md` is `text/markdown` and a `.ts` is TypeScript on every machine; `internal/daemon` now passes on macOS. The gate week starts when #21, #23 to #28 and #31 are closed.
 
