@@ -213,8 +213,12 @@ func TestAdapterRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	bin, _ := os.Executable()
-	bin, _ = filepath.EvalSymlinks(bin)
+	// The hook path is the stable one (PATH coal when it is the running
+	// binary, else os.Executable unresolved), not a symlink-resolved path.
+	bin, err := hookBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if s.Model != "opus" || len(s.Hooks) != 5 || len(s.Hooks["Stop"]) != 2 || s.Hooks["Stop"][0].Hooks[0].Command != "notify-send done" {
 		t.Fatalf("settings:\n%s", b)
 	}
