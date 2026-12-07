@@ -263,3 +263,25 @@ ADR-017 (Places, PR 19, Proposed) must build its "artifacts kept by reference" o
 **Consequences.** Readers written against the first draft keep working: the top-level artifact fields are unchanged and every new field is optional. Writers that ignore `rev` still write, but without the conflict check. `skipped` gains the value `"reference"` beside the secret reasons and `"purged"`. The schema in `spec/` and docs/04 carry these fields on `main` since ADR-018 (PR 29), and the schema served at the `$id` matches them. Because 0.1 is still Draft, no version bump is needed; after the retro, any further change to the schema needs a new version.
 
 **In the code.** The fields are in `spec/intent-manifest.schema.json` and the Go types in `internal/manifest/manifest.go`. `internal/store/store.go` increments rev on every write and returns a conflict when it moved; `internal/store/artifact.go` keeps versions[] by (manifest, uri) and mirrors the latest version into the top-level fields; `internal/store/secrets.go` decides when a body is skipped. `cmd/coal/purge.go` marks versions purged. `spec/examples/budget-tracker.manifest.json` shows the fields in use and is validated by `internal/manifest`.
+
+## ADR-021: Install from GitHub Releases with a curl-and-sh installer
+
+**Status.** Accepted 2026-12-07. Decides the install path that T12 left open. Written under the Phase 1 constraint in issue #47: one command on a clean Mac and a clean Linux box, no Go toolchain.
+
+**Context.** COAL starts as a developer tool, but a developer who wants to try it should not need a Go toolchain, a clone of this repo or Bun. On 2026-12-07 there was no release and no install path: `coal` built from source with `make GO=/path/to/go build`. T12 listed three options: a GitHub release with prebuilt binaries, `go install github.com/calebtonn/coal/cmd/coal@latest`, or a Homebrew formula. `go install` needs Go 1.27, which most machines lack, and it cannot embed the built web UI or set the version. A Homebrew formula needs a tap, which is a second repository and a second release step to maintain. The binary is pure Go (`modernc.org/sqlite`, no cgo; ADR-018), so one runner cross-builds every target without a toolchain per platform.
+
+**Decision.** The Phase 1 install path is a prebuilt binary from GitHub Releases, fetched by a POSIX shell installer:
+
+```
+curl -fsSL https://raw.githubusercontent.com/calebtonn/coal/main/scripts/install.sh | sh
+```
+
+- A tag `v*` pushed to the repo runs `.github/workflows/release.yml`, which runs GoReleaser (`.goreleaser.yaml`) and publishes to GitHub Releases: macOS and Linux, amd64 and arm64, built with `CGO_ENABLED=0`, as `coal_<version>_<os>_<arch>.tar.gz` plus `checksums.txt` (SHA-256). The workflow has `contents: write` and nothing else, and no other event triggers it. The tag sets the version that `coal version` prints, through `-X main.appVersion`.
+- `scripts/install.sh` picks the platform, resolves the latest release (or `COAL_VERSION`), downloads the archive and `checksums.txt`, verifies the SHA-256 and installs to `~/.local/bin` (or `COAL_INSTALL_DIR`) with no sudo. A mismatch stops the install and writes nothing. If the directory is not on `PATH` it prints the line to add. `COAL_DOWNLOAD_BASE` points it at a URL or directory with the same files, which is how CI tests it.
+- `go install` is not an install path for users. It still works for anyone who has Go; nothing documents it as the way in.
+- A Homebrew tap is a follow-on, to be added when there are users who ask for it. It would install the same release archives, so it needs no change to how releases are built.
+- `.github/workflows/install-test.yml` is the acceptance test: on Ubuntu and macOS it builds a snapshot, removes Go from the runner, runs the installer against the snapshot and follows the README to a recorded manifest.
+
+**Consequences.** There is no release until a maintainer pushes the first tag. Release binaries are not signed or notarized: the installer checks the checksum against the file served from the same release, which catches a corrupt or truncated download but not a compromised release, and a binary downloaded by a browser would meet macOS Gatekeeper, which `curl` does not trigger. Signing is deferred until there is a reason to add it. The binary a release ships has the placeholder page at `/` until the web UI can be built in CI (#26); the web UI is not part of the Phase 1 gate. Windows has no build. The README quickstart starts with the install command, and the from-source build moves to a section for contributors. `coal init` prints the adapter and MCP setup so a new user needs no other document.
+
+**In the code.** `.goreleaser.yaml`, `.github/workflows/release.yml` and `scripts/install.sh` are the release and the installer. `.github/workflows/install-test.yml` and `scripts/install-smoke.sh` are the clean-machine test. `cmd/coal/main.go` holds the version string that the release build sets, and `cmd/coal/init.go` prints the next steps.

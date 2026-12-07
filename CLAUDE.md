@@ -32,7 +32,7 @@ internal/                app, capture, daemon, drift, fold, importer, index, man
                          mcpserver, metrics, paths, queue, store, summarize
 spec/                    the schema, embedded in the binary
 web/                     Svelte UI
-scripts/                 demo, replay, mcp-smoke, sandbox guard
+scripts/                 install, install-smoke, demo, replay, mcp-smoke, sandbox guard
 testdata/claude-code/    recorded hook payloads and transcripts
 docs/poc/                PLAN, STATUS, DEMO
 ```
@@ -70,7 +70,7 @@ Set by `COAL_HOME` or the `--home` flag; the default is `~/.coal`.
 
 ## Commands
 
-The Makefile looks for Go at `~/.local/go/bin/go`. Point `GO=` at your Go 1.27 if it lives elsewhere.
+Users install a release binary with `scripts/install.sh` and never need Go (ADR-021); `.goreleaser.yaml` and `.github/workflows/release.yml` build it, and `.github/workflows/install-test.yml` tests the install with Go removed from the runner. The commands below are for building from source. The Makefile looks for Go at `~/.local/go/bin/go`. Point `GO=` at your Go 1.27 if it lives elsewhere.
 
 ```
 make GO=/path/to/go build   # builds .sandbox/bin/coal
