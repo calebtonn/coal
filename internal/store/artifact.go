@@ -269,8 +269,11 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 	var roots verifiedRoots
 	if !in.Unconfined {
 		roots = s.verifiedRoots(manifestID)
-		if !roots.hasSpelled(abs) && !roots.hasReal(resolveLoose(abs)) {
-			return pb, errConfined(in.Path)
+		if !roots.hasSpelled(abs) {
+			r, complete := resolveLoose(abs)
+			if !complete || !roots.hasReal(r) {
+				return pb, errConfined(in.Path)
+			}
 		}
 	}
 	if note := s.sensitiveLocation(abs); note != "" {
@@ -278,8 +281,11 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 	}
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		if !in.Unconfined && !roots.hasReal(resolveLoose(abs)) {
-			return pb, errConfined(in.Path)
+		if !in.Unconfined {
+			r, complete := resolveLoose(abs)
+			if !complete || !roots.hasReal(r) {
+				return pb, errConfined(in.Path)
+			}
 		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return pb, badPath(in.Path + " does not exist")
@@ -363,18 +369,33 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 // in its resolved form and in the spellings of the manifest's context.
 type verifiedRoots struct{ real, spelled []string }
 
-// resolveLoose returns where p lands once symlinks are resolved, even
-// when p or some of its parents do not exist: the deepest ancestor that
-// resolves is resolved, symbolic links in the part that does not exist
-// are followed when they can be read, and the rest is appended. A
-// dangling link in the middle of a path is followed to its target, so
-// proj/dangling/x is judged by where dangling points. It only ever
-// refuses: the resolved path is checked again after EvalSymlinks.
-func resolveLoose(p string) string {
-	return resolveLinks(filepath.Clean(p), 0)
+// maxLinks is the most symbolic links resolveLoose follows in total,
+// across all recursion. A per-level depth limit does not bound the work:
+// a bomb of links s0 -> ., s_i -> s_{i-1}/s_{i-1} doubles at every level.
+const maxLinks = 40
+
+// linkBudget counts the links followed by one resolveLoose call.
+type linkBudget struct {
+	n      int
+	capped bool
 }
 
-func resolveLinks(p string, depth int) string {
+// resolveLoose returns where p lands once symlinks are resolved, even
+// when p or some of its parents do not exist, and whether it finished
+// within maxLinks. The deepest ancestor that resolves is resolved,
+// symbolic links in the part that does not exist are followed when they
+// can be read, and the rest is appended, so proj/dangling/x is judged by
+// where dangling points. When the link budget runs out it reports
+// complete=false, and the caller must not trust the returned path. It
+// only ever refuses: the resolved path is checked again after
+// EvalSymlinks.
+func resolveLoose(p string) (string, bool) {
+	b := &linkBudget{}
+	r := b.resolve(filepath.Clean(p))
+	return r, !b.capped
+}
+
+func (b *linkBudget) resolve(p string) string {
 	vol := filepath.VolumeName(p)
 	cur := vol + string(filepath.Separator)
 	rest := strings.Split(strings.TrimPrefix(p[len(vol):], string(filepath.Separator)), string(filepath.Separator))
@@ -387,7 +408,12 @@ func resolveLinks(p string, depth int) string {
 		if err != nil {
 			return filepath.Join(append([]string{cur}, rest[i:]...)...)
 		}
-		if fi.Mode()&fs.ModeSymlink != 0 && depth < 40 {
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			if b.n >= maxLinks {
+				b.capped = true
+				return filepath.Join(append([]string{cur}, rest[i:]...)...)
+			}
+			b.n++
 			target, err := os.Readlink(next)
 			if err != nil {
 				return filepath.Join(append([]string{cur}, rest[i:]...)...)
@@ -395,7 +421,7 @@ func resolveLinks(p string, depth int) string {
 			if !filepath.IsAbs(target) {
 				target = filepath.Join(cur, target)
 			}
-			cur = resolveLinks(filepath.Clean(target), depth+1)
+			cur = b.resolve(filepath.Clean(target))
 			continue
 		}
 		cur = next
@@ -462,17 +488,24 @@ func (s *Store) verifiedRoots(id string) verifiedRoots {
 // whose resolved form is dir or lies inside it. That is the context
 // coal new, the hooks or the importer write at the same folder as the
 // marker. A marker that names a real record whose project is somewhere
-// else, for example a .coal in a download folder, does not count.
+// else, for example a .coal in a download folder, does not count. A
+// context that cannot be resolved within the link budget does not count.
+// Comparison is exact, except on macOS, whose disks are usually
+// case-insensitive (see underFS).
 func hasPathContextIn(m *manifest.Manifest, dir string) bool {
 	for _, c := range m.Contexts {
 		if c.Kind != marker.KindPath || !filepath.IsAbs(c.Key) || marker.Unanchored(c.Key) {
 			continue
 		}
-		r := resolveLoose(c.Key)
+		r, complete := resolveLoose(c.Key)
 		if x, err := filepath.EvalSymlinks(c.Key); err == nil {
 			r = x
+			complete = true
 		}
-		if underFold(r, dir) || underFold(filepath.Clean(c.Key), dir) {
+		if !complete {
+			continue
+		}
+		if underFS(r, dir) || underFS(filepath.Clean(c.Key), dir) {
 			return true
 		}
 	}
