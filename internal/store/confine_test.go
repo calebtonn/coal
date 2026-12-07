@@ -242,7 +242,9 @@ func TestHardLinkedFileIsSkipped(t *testing.T) {
 	ssh := filepath.Join(home, ".ssh", "config")
 	must(t, os.WriteFile(ssh, []byte("Host private"), 0o600))
 	cfg := filepath.Join(s.Dir(), "config.json")
-	must(t, os.WriteFile(cfg, []byte(`{"skippedHashSalt":"x"}`), 0o600))
+	// A valid salt, so registering never rewrites config.json and swaps the
+	// inode the hard link points at.
+	must(t, os.WriteFile(cfg, []byte(`{"skippedHashSalt":"`+strings.Repeat("ab", 32)+`"}`), 0o600))
 	proj := filepath.Join(home, "proj")
 	must(t, os.MkdirAll(proj, 0o700))
 	_, err := s.Update(m.ID, 0, func(m *manifest.Manifest) error {
@@ -300,6 +302,49 @@ func TestSensitiveFirmlinkAndNewDirs(t *testing.T) {
 	} {
 		if got := s.sensitiveLocation(p) != ""; got != want {
 			t.Errorf("%s: refused %v, want %v", p, got, want)
+		}
+	}
+}
+
+// A path spelled through a link, as /var is for /private/var on macOS, is
+// accepted inside a marked folder and refused outside it, whether or not
+// the file exists (#58). The refusal is the same for both, so it does not
+// reveal what exists.
+func TestConfinedSpelledThroughLink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	s, m := setup(t)
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	must(t, os.MkdirAll(filepath.Join(real, "proj"), 0o700))
+	spelled := filepath.Join(base, "spelled")
+	must(t, os.Symlink(real, spelled))
+	proj := filepath.Join(real, "proj")
+	_, err := s.Update(m.ID, 0, func(m *manifest.Manifest) error {
+		m.Contexts = []manifest.Context{{Kind: "path", Key: proj}}
+		return nil
+	}, Op{})
+	must(t, err)
+	markProject(t, proj, m.ID)
+	must(t, os.WriteFile(filepath.Join(proj, "a.html"), []byte("<p>a</p>"), 0o600))
+	must(t, os.MkdirAll(filepath.Join(real, "other"), 0o700))
+	must(t, os.WriteFile(filepath.Join(real, "other", "b.html"), []byte("<p>b</p>"), 0o600))
+
+	if err := confined(s, m.ID, filepath.Join(spelled, "proj", "a.html")); err != nil {
+		t.Errorf("spelled through link: %v", err)
+	}
+	var msgs []string
+	for _, p := range []string{filepath.Join(spelled, "other", "b.html"), filepath.Join(spelled, "other", "missing.html"), filepath.Join(spelled, "nodir", "x.html")} {
+		err := confined(s, m.ID, p)
+		if !isConfined(err) {
+			t.Errorf("%s: %v", p, err)
+			continue
+		}
+		msgs = append(msgs, strings.ReplaceAll(err.Error(), p, ""))
+	}
+	for _, x := range msgs {
+		if x != msgs[0] {
+			t.Errorf("refusals differ: %q", msgs)
 		}
 	}
 }

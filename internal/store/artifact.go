@@ -271,7 +271,7 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 	var roots verifiedRoots
 	if !in.Unconfined {
 		roots = s.verifiedRoots(manifestID)
-		if !roots.hasSpelled(abs) {
+		if !roots.hasSpelled(abs) && !roots.hasReal(resolveLoose(abs)) {
 			return pb, errConfined(in.Path)
 		}
 	}
@@ -358,6 +358,25 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 // each is a directory with a verified .coal marker (marker.FindVerified),
 // in its resolved form and in the spellings of the manifest's context.
 type verifiedRoots struct{ real, spelled []string }
+
+// resolveLoose resolves symlinks in the deepest ancestor of p that exists
+// and appends the rest, so a path that is not there yet still lands in the
+// right place (macOS spells /var for /private/var). It only ever refuses:
+// the resolved path is checked again after EvalSymlinks.
+func resolveLoose(p string) string {
+	rest := ""
+	for cur := filepath.Clean(p); ; {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(p)
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
+}
 
 func (v verifiedRoots) hasReal(p string) bool    { return inRoots(p, v.real) }
 func (v verifiedRoots) hasSpelled(p string) bool { return inRoots(p, v.spelled) || inRoots(p, v.real) }
