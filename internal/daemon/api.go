@@ -391,7 +391,7 @@ func (s *server) addArtifact(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	in := store.ArtifactInput{Title: req.Title, Type: req.Type, MIME: req.MIME, Producer: manifest.Provenance{Tool: producer}}
+	in := store.ArtifactInput{Confine: true, Title: req.Title, Type: req.Type, MIME: req.MIME, Producer: manifest.Provenance{Tool: producer}}
 	switch {
 	case (req.Path == "") == (req.Content == nil):
 		err = badRequest("give either path or content")

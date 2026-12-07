@@ -34,11 +34,16 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { a.Close() })
+	proj := filepath.Join(dir, "proj")
+	if err := os.MkdirAll(proj, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	m := manifest.New("Household budget tracker as a single HTML page", manifest.SourceUser, manifest.Provenance{Tool: "test"})
+	m.Contexts = []manifest.Context{{Kind: "path", Key: proj}}
 	if err := a.Create(m, store.Op{Tool: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	html := filepath.Join(dir, "budget.html")
+	html := filepath.Join(proj, "budget.html")
 	if err := os.WriteFile(html, []byte(page1), 0o600); err != nil {
 		t.Fatal(err)
 	}

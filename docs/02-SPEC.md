@@ -77,7 +77,7 @@ A file or URI produced during a session. Registered artifacts are copied into co
   - `POST /api/manifests` create
   - `GET /api/manifests/:id` full manifest; `:id` is the id or a unique prefix of 8 or more characters
   - `PATCH /api/manifests/:id` partial update. `If-Match: "<rev>"` makes it compare-and-swap: a stale rev gets 412 with the current manifest as the body and nothing is written. A patch that changes state stamps `ext["io.coalmine.state"]` with `recordedBy: "coal-web"`.
-  - `POST /api/manifests/:id/artifacts` register an artifact. JSON body: `{path}` (absolute path to a regular file) or `{content, title[, type, mime]}`.
+  - `POST /api/manifests/:id/artifacts` register an artifact. JSON body: `{path}` (absolute path to a regular file inside one of the manifest's `path` contexts; anything else is refused, see `docs/04-INTENT-MANIFEST.md`) or `{content, title[, type, mime]}`.
   - `GET /api/artifacts/:hex` serve the body with its stored MIME type and `Content-Security-Policy: sandbox`; `:hex` is the sha256 as 64 lowercase hex characters
   - `POST /api/reindex` returns `{indexed, skipped}`
   - `GET /api/schema` the embedded Intent Manifest schema
@@ -91,7 +91,7 @@ One binary. `--home <dir>` on any command overrides `COAL_HOME` and `~/.coal`. I
 
 - `coal init` creates the data directory and config if they do not exist
 - `coal serve [--port 4242]` runs the daemon and web UI in the foreground on `127.0.0.1`
-- `coal add --intent "..." [--goal "..."] [--status s] [--tag t]... [--artifact path]...` records a manifest in your own words
+- `coal add --intent "..." [--goal "..."] [--status s] [--tag t]... [--artifact path]...` records a manifest in your own words (an artifact path may be anywhere except the COAL data dir and credential directories)
 - `coal find [query...] [--status s] [--limit n] [--json]` searches; with no query, lists manifests newest first. Prints a table: id, summary, status, last activity, artifact count, with a snippet line under each row. `--json` prints an array of rows in the API shape
 - `coal show <id>` prints the manifest as JSON
 - `coal open <id> [--artifact n]` opens a fresh copy of the artifact (made under `tmp/`) with the OS default handler; `n` counts from 1 in manifest order and defaults to 1. ADR-017 (Proposed) gives the no-flag form place behaviour; until it is accepted, `coal open <id>` opens the first artifact.
@@ -122,7 +122,7 @@ Tools exposed:
 | `coal_get` | `id` | Full manifest, including `rev` |
 | `coal_read_artifact` | `id`; pick the artifact by `artifactIndex` (0-based, default 0) or `uri`; optional `version` (0-based index into `versions[]`, oldest first, default the latest) | `manifestId`, `artifactIndex`, `title`, `uri`, `mime`, `hash`, `size`, `version`, `versionCount`, then `text` (capped at 200,000 characters, with `truncated`) or a `file://` `path` for binary content; a body with a NUL byte in its first 8 KiB counts as binary whatever its `mime`; a skipped version returns `skipped` and no content |
 | `coal_record_intent` | `summary`, `summaryFromUser` (true only when `summary` is the user's own words); optional `goal`, `tags`, `cwd` (absolute, becomes a `path` context), `tool`, `model`, `sessionRef` | `{id, rev, source}` |
-| `coal_register_artifact` | `manifestId`; `path` (absolute) or `content`; optional `title`, `type`, `mime`, `uri` (identity for inline content; the same uri again adds a version) | `{manifestId, artifactIndex, artifact, latestHash, versionCount}` |
+| `coal_register_artifact` | `manifestId`; `path` (absolute, inside one of the manifest's `path` contexts) or `content`; optional `title`, `type`, `mime`, `uri` (identity for inline content; the same uri again adds a version) | `{manifestId, artifactIndex, artifact, latestHash, versionCount}` |
 | `coal_update_state` | `id`; optional `nextStep`, `openQuestions`, `summary`, `goal`, `status`, `rev` | Updated manifest. A `rev` that no longer matches returns a tool error with the current rev and state, and writes nothing. `intent.summary` cannot be changed here |
 
 Resources exposed:

@@ -65,6 +65,13 @@ An Intent Manifest is a portable, user-owned record of one unit of intent: what 
 
 Simple readers can ignore `versions` and use the top-level fields, which always describe the latest version.
 
+What COAL will read when it registers a file by path:
+
+- It never reads the COAL data directory (`config.json`, which holds the salt for blind hashes, the manifests, the queue, the logs and the stored bodies), nor a credentials directory such as `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.claude`, browser profiles, the macOS `~/Library` Keychains, Cookies, Safari, Mail and Messages directories, `/etc`, `/proc` or `/sys`. These are matched without regard to case and after symlinks are resolved. A path spelled inside one of them is refused before the file system is touched, a path that reaches one through a symlink is refused once it is resolved, and the artifact is recorded with `skipped` set to `sensitive location: ...` and a blind hash of the path, never of the body.
+- A path registered through MCP (`coal_register_artifact`) or the daemon API (`POST /api/manifests/:id/artifacts`) must lie inside one of the manifest's `contexts[]` entries of kind `path`, after symlinks are resolved on both sides. A path context that is the file system root, the home directory or a parent of it does not count, and a manifest with no usable path context accepts no path. A path outside is an error, not a skipped record, and the file is not read. This keeps a connected tool, or an agent that has been fed hostile text, from using COAL to read arbitrary files.
+- The override is to register the file yourself: `coal add --artifact <path>` from a terminal is not confined to a project, because the person at the keyboard chose the file; it still refuses the locations above. Inline `content` needs no path and is always accepted over MCP and the API.
+- The file is opened once, without following a final symlink, and read from that open file, so swapping the file for a link after the checks does not change what is read. On Linux the name of the open file is checked again, which also catches a parent directory swapped for a link; macOS has no such check without extra system bindings, so there only the final file is protected. If the opened file is not the one that was checked, the artifact is recorded as skipped (`sensitive location: changed while reading`).
+
 When an [Agent Trace](https://agent-trace.dev/) record exists for a code artifact, the artifact references it under `ext["dev.agent-trace"]` as `{"uri": "...", "hash": "sha256:..."}`. Either field may be left out. COAL does not add line-level attribution itself: Agent Trace records which lines came from which conversation, and COAL records the intent and state around them (ADR-015).
 
 ### ArtifactVersion

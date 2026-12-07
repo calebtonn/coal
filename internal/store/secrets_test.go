@@ -211,10 +211,10 @@ func TestSymlinksAndSensitiveDirs(t *testing.T) {
 			t.Errorf("~/%s: %q", d, got)
 		}
 	}
-	a, err = s.RegisterArtifact(m.ID, ArtifactInput{Path: "/proc/self/status"}, Op{})
+	a, err = s.RegisterArtifact(m.ID, ArtifactInput{Path: "/etc/hosts"}, Op{})
 	must(t, err)
-	if a.Skipped != "sensitive location: /proc" {
-		t.Errorf("/proc: %+v", a)
+	if a.Skipped != "sensitive location: /etc" {
+		t.Errorf("/etc: %+v", a)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(s.Dir(), "artifacts")); len(entries) != 0 {
 		t.Errorf("%d bodies stored", len(entries))

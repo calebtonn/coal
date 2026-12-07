@@ -14,10 +14,15 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/calebtonn/coal/internal/manifest"
+	"github.com/calebtonn/coal/internal/marker"
 )
 
 // ArtifactInput describes one body to register. Set Path or Content.
@@ -26,6 +31,9 @@ type ArtifactInput struct {
 	Content                []byte
 	URI, Title, Type, MIME string
 	Producer               manifest.Provenance
+	// Confine limits Path to the manifest's project directories (#58). The
+	// MCP server and the daemon set it; the CLI and the hooks do not.
+	Confine bool
 }
 
 // fileTypes lists the extensions COAL classifies, each with its artifact
@@ -108,37 +116,19 @@ func (s *Store) RegisterArtifact(manifestID string, in ArtifactInput, op Op) (*m
 		skipped = "too large"
 	}
 	if in.Path != "" {
-		abs, err := filepath.Abs(in.Path)
+		pb, err := s.readPath(manifestID, in)
 		if err != nil {
 			return nil, err
 		}
-		real, err := filepath.EvalSymlinks(abs)
-		if err != nil {
-			return nil, err
+		if pb.closer != nil {
+			defer pb.closer.Close()
 		}
-		realName = filepath.Base(real)
-		if skipped = sensitiveLocation(abs, real); skipped != "" {
-			skipSource = strings.NewReader("path:" + real) // never read the file
-		} else if st, err := os.Stat(real); err != nil {
-			return nil, err
-		} else if !st.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s is not a regular file", in.Path)
-		} else if st.Size() > MaxBody {
-			skipped = "too large"
-			f, err := os.Open(real)
-			if err != nil {
-				return nil, err
-			}
-			defer f.Close()
-			skipSource = f
-		} else if body, err = os.ReadFile(real); err != nil {
-			return nil, err
-		}
+		body, skipped, skipSource, realName = pb.body, pb.skipped, pb.skipSource, pb.realName
 		if in.URI == "" {
-			in.URI = (&url.URL{Scheme: "file", Path: abs}).String()
+			in.URI = (&url.URL{Scheme: "file", Path: pb.abs}).String()
 		}
 		if in.Title == "" {
-			in.Title = filepath.Base(abs)
+			in.Title = filepath.Base(pb.abs)
 		}
 	}
 	in.URI = CanonicalURI(in.URI)
@@ -215,6 +205,136 @@ func (s *Store) RegisterArtifact(manifestID string, in ArtifactInput, op Op) (*m
 		return nil, err
 	}
 	return &out, nil
+}
+
+// pathBody is what readPath found for a path registration.
+type pathBody struct {
+	body       []byte
+	skipped    string
+	skipSource io.Reader // what the blind hash covers when there is no body
+	abs        string
+	realName   string
+	closer     io.Closer
+}
+
+// afterPathCheck, when set, runs after the checks on a path and before the
+// file is opened. Tests use it to swap the file in that window (#64).
+var afterPathCheck func()
+
+const changedWhileReading = "sensitive location: changed while reading"
+
+// readPath resolves in.Path and reads it, or says why it is not read.
+// The order matters: the path as given is checked first, so a sensitive
+// path is refused without touching the file system; then symlinks are
+// resolved and the result is checked again, and confined to the
+// manifest's project directories when in.Confine is set. The file is then
+// opened once, without following a final symlink, and everything after
+// that works on the open descriptor, so a swap after the checks cannot
+// change what is read (#64).
+func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) {
+	var pb pathBody
+	abs, err := filepath.Abs(in.Path)
+	if err != nil {
+		return pb, err
+	}
+	pb.abs, pb.realName = abs, filepath.Base(abs)
+	refuse := func(note, name string) (pathBody, error) {
+		pb.skipped, pb.skipSource = note, strings.NewReader("path:"+name) // never read the file
+		return pb, nil
+	}
+	if note := s.sensitiveLocation(abs); note != "" {
+		return refuse(note, abs)
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return pb, err
+	}
+	pb.realName = filepath.Base(real)
+	if note := s.sensitiveLocation(real); note != "" {
+		return refuse(note, real)
+	}
+	var roots []string
+	if in.Confine {
+		m, err := s.Get(manifestID)
+		if err != nil {
+			return pb, err
+		}
+		if roots = projectRoots(m); !inRoots(real, roots) {
+			return pb, fmt.Errorf("path %s is outside this manifest's project directories; register it with coal add from a terminal or send inline content", in.Path)
+		}
+	}
+	st, err := os.Stat(real)
+	if err != nil {
+		return pb, err
+	}
+	if !st.Mode().IsRegular() {
+		return pb, fmt.Errorf("%s is not a regular file", in.Path)
+	}
+	if afterPathCheck != nil {
+		afterPathCheck()
+	}
+	// O_NONBLOCK keeps a file swapped for a FIFO from hanging the open.
+	f, err := os.OpenFile(real, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return refuse(changedWhileReading, real)
+	}
+	if err != nil {
+		return pb, err
+	}
+	pb.closer = f
+	fst, err := f.Stat()
+	if err != nil {
+		return pb, err
+	}
+	if cur, err := os.Stat(real); err != nil || !os.SameFile(fst, cur) || !fst.Mode().IsRegular() {
+		return refuse(changedWhileReading, real)
+	}
+	// On Linux the kernel names the file behind the descriptor, which
+	// catches a parent directory swapped for a link. Other systems have no
+	// such name reachable without cgo or x/sys (F_GETPATH on macOS), so
+	// there the open and SameFile checks are what is left.
+	if runtime.GOOS == "linux" {
+		got, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd())))
+		if err != nil || s.sensitiveLocation(got) != "" || (in.Confine && !inRoots(got, roots)) {
+			return refuse(changedWhileReading, real)
+		}
+	}
+	if fst.Size() > MaxBody {
+		pb.skipped, pb.skipSource = "too large", f
+		return pb, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(f, MaxBody+1))
+	if err != nil {
+		return pb, err
+	}
+	if len(body) > MaxBody { // grew after the stat
+		pb.skipped, pb.skipSource = "too large", io.MultiReader(bytes.NewReader(body), f)
+		return pb, nil
+	}
+	pb.body = body
+	return pb, nil
+}
+
+// projectRoots returns the resolved directories of m's path contexts. A
+// root that is too broad to anchor an intent (marker.Unanchored: the file
+// system root, the home directory or a parent of it) does not count.
+func projectRoots(m *manifest.Manifest) []string {
+	var roots []string
+	for _, c := range m.Contexts {
+		if c.Kind != marker.KindPath || !filepath.IsAbs(c.Key) || marker.Unanchored(c.Key) {
+			continue
+		}
+		r := filepath.Clean(c.Key)
+		if x, err := filepath.EvalSymlinks(r); err == nil {
+			r = x
+		}
+		roots = append(roots, r)
+	}
+	return roots
+}
+
+func inRoots(p string, roots []string) bool {
+	return slices.ContainsFunc(roots, func(r string) bool { return under(p, r) })
 }
 
 // CanonicalURI is the form artifact URIs are stored and compared in, so

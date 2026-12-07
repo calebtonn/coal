@@ -1,5 +1,7 @@
 # COAL status
 
+Updated 2026-12-07. #24 is fixed, together with #55, #58 and #64. The sensitive-location check now compares both the spelled and the symlink-resolved home, refuses a sensitive path by name before it touches the file system, covers the macOS Library credential directories and `/private/etc`, and matches without regard to case; `internal/store` passes on macOS and runs in the hard CI step. The COAL data dir is now a sensitive location, so `config.json` and its salt cannot be registered by any route (#55). Path registrations over MCP and the daemon API are confined to the manifest's project directories, with `coal add --artifact` from a terminal as the override (#58). A file is opened once, without following a final link, and read from the open descriptor, so a file swapped for a link after the checks is caught; on Linux a swapped parent directory is caught too (#64). Two test packages still fail on macOS (#23, #31). The gate week starts when #21, #23, #25 to #28 and #31 are closed.
+
 Updated 2026-11-09. #22 is fixed: COAL sets the MIME of every extension it classifies from its own table, so a `.md` is `text/markdown` and a `.ts` is TypeScript on every machine; `internal/daemon` now passes on macOS. The gate week starts when #21, #23 to #28 and #31 are closed.
 
 Updated 2026-11-09. #20 is fixed: after the model or the web UI records state, a later session that only talks fills only empty fields and no longer replaces what is there. The gate week starts when #21 to #28 and #31 are closed.
@@ -83,7 +85,7 @@ Try it: `make demo`, or follow `docs/poc/DEMO.md`. The one thing not run at that
 
 ## Next
 
-- Fix the eight open bugs, one issue and one PR to `main` each: #21, #23 to #28 and #31.
+- Fix the seven open bugs, one issue and one PR to `main` each: #21, #23, #25 to #28 and #31.
 - Then the Phase 1 gate week (T14 in `docs/05-MVP-TASKS.md`), which has not started.
 - Still open from the proof of concept: a Cursor or Codex adapter, and import from chat apps. The opt-in model summarizer landed in M11 as `config.summarizer`. The `CLAUDE.md` purge line (`a1a7969`) is on `main`.
 
