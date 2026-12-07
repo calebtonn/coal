@@ -110,15 +110,15 @@ The `/drift-review` skill (`.claude/skills/drift-review/SKILL.md`) is the semant
 
 ## Definition of done for the MVP
 
-The MVP is done when this demo works end to end on a clean machine:
+The MVP is done when this demo works end to end on a clean machine. Phase 1 definition of done is steps 1 to 4 (ADR-020).
 
 1. In a Claude Code session with the COAL hooks installed, ask Claude to build an HTML budget tracker. As the file is written, the `PostToolUse` hook queues the event and the fold creates a manifest in `~/.coal/manifests/` with the intent summary, the HTML registered as an artifact, and a `.coal` marker in the directory. `Stop` fires after every assistant turn and only bumps `state.lastActivityAt`; `SessionEnd` queues the end of the session. Once that event is folded (by the daemon, `coal queue drain`, or the next `SessionStart`), `state.summary` is filled and `nextStep` is set, by the model through `coal_update_state` during the session or by extraction from the transcript at `SessionEnd`.
 2. In a different tool connected to the COAL MCP server (Claude Desktop, Cursor, or Claude Code in another directory), ask "find the budget thing I built." The tool calls `coal_find`, gets the manifest back, and can open or read the artifact.
 3. Resume, the headline feature, in both forms. (a) Run plain `claude` in the budget directory: before the user types anything, the terminal shows a COAL line with the next step; the first assistant reply offers to continue from it. (b) Run `coal resume` in the same directory: the first assistant turn is the resume, in substance "You left off at CSV export. Continue?" The demo uses (b). See ADR-016.
 4. `coal find "budget"` on the command line returns the same result.
-5. `http://127.0.0.1:4242` shows the manifest with a preview of the HTML.
+5. `http://127.0.0.1:4242` shows the manifest with a preview of the HTML. This is the built UI. It is not a Phase 1 gate check (ADR-020). A placeholder at `/` is acceptable, and demo step 5b may SKIP.
 
-Nothing beyond that is in scope for the MVP. Interrupt gating, browser capture, sync, and teams are later phases.
+Nothing beyond steps 1 to 4 is in scope for the Phase 1 gate (ADR-020). Interrupt gating, browser capture, sync, and teams are later phases.
 
 ## Intent summaries: who writes them
 
