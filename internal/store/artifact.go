@@ -363,23 +363,44 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 // in its resolved form and in the spellings of the manifest's context.
 type verifiedRoots struct{ real, spelled []string }
 
-// resolveLoose resolves symlinks in the deepest ancestor of p that exists
-// and appends the rest, so a path that is not there yet still lands in the
-// right place (macOS spells /var for /private/var). It only ever refuses:
-// the resolved path is checked again after EvalSymlinks.
+// resolveLoose returns where p lands once symlinks are resolved, even
+// when p or some of its parents do not exist: the deepest ancestor that
+// resolves is resolved, symbolic links in the part that does not exist
+// are followed when they can be read, and the rest is appended. A
+// dangling link in the middle of a path is followed to its target, so
+// proj/dangling/x is judged by where dangling points. It only ever
+// refuses: the resolved path is checked again after EvalSymlinks.
 func resolveLoose(p string) string {
-	rest := ""
-	for cur := filepath.Clean(p); ; {
-		if r, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(r, rest)
+	return resolveLinks(filepath.Clean(p), 0)
+}
+
+func resolveLinks(p string, depth int) string {
+	vol := filepath.VolumeName(p)
+	cur := vol + string(filepath.Separator)
+	rest := strings.Split(strings.TrimPrefix(p[len(vol):], string(filepath.Separator)), string(filepath.Separator))
+	for i, comp := range rest {
+		if comp == "" {
+			continue
 		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return filepath.Clean(p)
+		next := filepath.Join(cur, comp)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			return filepath.Join(append([]string{cur}, rest[i:]...)...)
 		}
-		rest = filepath.Join(filepath.Base(cur), rest)
-		cur = parent
+		if fi.Mode()&fs.ModeSymlink != 0 && depth < 40 {
+			target, err := os.Readlink(next)
+			if err != nil {
+				return filepath.Join(append([]string{cur}, rest[i:]...)...)
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(cur, target)
+			}
+			cur = resolveLinks(filepath.Clean(target), depth+1)
+			continue
+		}
+		cur = next
 	}
+	return cur
 }
 
 func (v verifiedRoots) hasReal(p string) bool    { return inRoots(p, v.real) }
