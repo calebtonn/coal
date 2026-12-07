@@ -225,7 +225,7 @@ Considered: a separate workspace object. Not for now: it is a second record type
 
 ## ADR-018: Adopt the Go proof of concept as the Phase 1 implementation
 
-**Status.** Accepted 2026-11-07. Supersedes ADR-005. Layout detail filled in on 2026-11-08 from the implementation: `internal/drift` joins the layout as a test-only package that adds no code to the binary. Noted on 2026-12-07 from the implementation (#25): the last sentence of Consequences, that the demo scripts need GNU bash 4 or later and GNU coreutils and that the Makefile expects Go under `~/.local/go`, was true when this ADR was accepted on 2026-11-07 and is kept as written. #25 is fixed: the Makefile finds Go on `PATH` (`GO=` overrides it, `~/.local/go/bin/go` is the fallback), and the scripts run on stock macOS bash 3.2 and BSD tools, with the replacements in `scripts/portable.sh`.
+**Status.** Accepted 2026-11-07. Supersedes ADR-005. Layout detail filled in on 2026-11-08 from the implementation: `internal/drift` joins the layout as a test-only package that adds no code to the binary. Amended 2026-12-07 by ADR-020: the consequence that the web UI framework must be vendored or published before a release (#26) is not a Phase 1 gate. Noted on 2026-12-07 from the implementation (#25): the last sentence of Consequences, that the demo scripts need GNU bash 4 or later and GNU coreutils and that the Makefile expects Go under `~/.local/go`, was true when this ADR was accepted on 2026-11-07 and is kept as written. #25 is fixed: the Makefile finds Go on `PATH` (`GO=` overrides it, `~/.local/go/bin/go` is the fallback), and the scripts run on stock macOS bash 3.2 and BSD tools, with the replacements in `scripts/portable.sh`.
 
 **Context.** ADR-005 chose a TypeScript monorepo. Three weeks later it had produced no code: two empty package READMEs and the workspace files. Meanwhile Dave Nicoll built a proof of concept in Go on the `poc/go` branch (`d041c64`) that implements the Phase 1 plan end to end: capture from Claude Code hooks, store, index, daemon, MCP server, web UI, import, history and resume. On 2026-11-07 it was built from a fresh clone on macOS. The demo's capture, find, resume banner and `coal resume` steps passed; only the web UI check did not, because the UI cannot be built there. A live Claude Code 2.1.312 session captured a manifest, recorded its state over MCP, opened the next plain session by offering to continue, and resumed through `coal resume`. The README says the schema is the product; the language of the first implementation is an implementation detail, and ADR-005 already allowed a Go implementation behind the same schema.
 
@@ -263,3 +263,19 @@ ADR-017 (Places, PR 19, Proposed) must build its "artifacts kept by reference" o
 **Consequences.** Readers written against the first draft keep working: the top-level artifact fields are unchanged and every new field is optional. Writers that ignore `rev` still write, but without the conflict check. `skipped` gains the value `"reference"` beside the secret reasons and `"purged"`. The schema in `spec/` and docs/04 carry these fields on `main` since ADR-018 (PR 29), and the schema served at the `$id` matches them. Because 0.1 is still Draft, no version bump is needed; after the retro, any further change to the schema needs a new version.
 
 **In the code.** The fields are in `spec/intent-manifest.schema.json` and the Go types in `internal/manifest/manifest.go`. `internal/store/store.go` increments rev on every write and returns a conflict when it moved; `internal/store/artifact.go` keeps versions[] by (manifest, uri) and mirrors the latest version into the top-level fields; `internal/store/secrets.go` decides when a body is skipped. `cmd/coal/purge.go` marks versions purged. `spec/examples/budget-tracker.manifest.json` shows the fields in use and is validated by `internal/manifest`.
+
+## ADR-020: The web UI is outside the Phase 1 gate
+
+**Status.** Accepted 2026-12-07. Amends ADR-018.
+
+**Context.** CLAUDE.md definition of done step 5, README's Phase 1 list, and T10, T13 and T14 in docs/05-MVP-TASKS.md still treat the local web UI as MVP work. Issue #26 blocks a fresh-clone UI build because `@davenicoll/web-framework` is unpublished. COAL starts as a dev tool (CLI, hooks, MCP) and moves toward consumers later. A 2026-12-07 product decision took the UI out of the Phase 1 gate so it cannot block T12, T13 or T14.
+
+**Decision.**
+- Issue #26 is not a Phase 1 gate item and must not block the build, T12, T13 or T14.
+- The UI Specialist is a Phase 2 hire. Web UI completion, including a published or replaced framework, is Phase 2 work and is tracked in the `later` parking-lot issue (#46).
+- Phase 1 definition of done is CLAUDE.md steps 1 to 4 (capture, MCP find and read, resume in both forms, `coal find`). The daemon may keep serving a placeholder at `/` when the UI is not built. `DEMO_SKIP_UI=1` remains valid for CI and the T13 recording.
+- T12 must not require a Go toolchain, and `go install` does not count.
+
+**Consequences.** docs/05 T12, T13 and T14, CLAUDE.md step 5, and the README Phase 1 bullet are updated in the same change as this ADR. CI already skips the UI step; that stays. How the binary is distributed is a later ADR, tracked in #47, and is not written here. Caleb merges; no bot merges to main.
+
+**In the code.** No binary change. The demo and CI already support DEMO_SKIP_UI=1, in `scripts/demo.sh` and `.github/workflows/ci.yml`.

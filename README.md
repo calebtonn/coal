@@ -24,7 +24,7 @@ It runs on your machine. The record is a folder of JSON files you can read with 
 
 ## Status
 
-Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22 and #25 are fixed. The open bugs are seven issues: #21, #23, #24, #26 to #28 and #31, the last found on 2026-11-08 after that run; three Go test packages fail on macOS (#23, #24, #31). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
+Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22 and #25 are fixed. Six Phase 1 gate bugs remain: #21, #23, #24, #27, #28 and #31, the last found on 2026-11-08 after that run; three Go test packages fail on macOS (#23, #24, #31). #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 ## Build it
 
@@ -106,13 +106,14 @@ The MVP is Phase 1. Phases 2 through 5 describe where this goes if Phase 1 holds
 - Claude Code hooks: capture on write, queue the summary at session end
 - Resume: the next step on screen before you type; `coal resume` opens the session from it
 - History: `~/.coal/` is a git repo, committed by the daemon
-- MCP server, `coal` CLI, local web UI
+- MCP server and `coal` CLI. The local web UI is Phase 2, not a Phase 1 gate item (ADR-020, #26, #46)
 - One binary, `coal`, with the library under `internal/`
 
 Done when: the week six retro. If I have not reached for it unprompted at least five times in a week, I stop.
 
 ### Phase 2: Reach
 
+- Local web UI completion, including a published or replaced framework (ADR-020, #26, #46). The UI Specialist is a Phase 2 hire
 - Cursor and Codex adapters on the Phase 1 capture contract
 - `coal import` (ADR-012): build manifests from session logs already on disk and from claude.ai and ChatGPT exports (a first version, `coal import claude-code`, already exists)
 - Browser capture from claude.ai and chatgpt.com, if import is not enough
