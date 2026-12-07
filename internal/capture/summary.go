@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/calebtonn/coal/internal/secrets"
 )
 
 // MaxSummary is the longest intent summary taken from a prompt.
@@ -62,7 +64,8 @@ func IsWrapper(text string) bool {
 // the first plain line, whitespace collapsed, cut to 200 characters on a
 // word boundary.
 func PickSummary(prompt string) (string, bool) {
-	text := strings.TrimSpace(pastedBlock.ReplaceAllString(prompt, ""))
+	// Redact first, so the summary cut never leaves a fragment of a key.
+	text := strings.TrimSpace(pastedBlock.ReplaceAllString(secrets.Redact(prompt), ""))
 	if text == "" || strings.HasPrefix(text, "/") || IsWrapper(text) {
 		return "", false
 	}

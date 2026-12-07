@@ -29,7 +29,7 @@ Layout:
 ```
 cmd/coal/                the one binary: CLI, daemon, MCP server, hooks
 internal/                app, capture, daemon, drift, fold, importer, index, manifest, marker,
-                         mcpserver, metrics, paths, queue, store, summarize
+                         mcpserver, metrics, paths, queue, secrets, store, summarize
 spec/                    the schema, embedded in the binary
 web/                     Svelte UI
 scripts/                 demo, replay, mcp-smoke, sandbox guard

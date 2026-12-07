@@ -59,14 +59,16 @@ A file or URI produced during a session. Registered artifacts are copied into co
   sessions/<sessionRef>.json   capture scratch: first prompt, matched manifest, last reply
   queue/<eventId>.json         capture events waiting to be folded
   queue/.lock                  the single-writer lock a drain holds
-  queue/failed/                events that would not parse or apply
+  queue/failed/                events that would not parse or apply; kept until you run coal queue prune --failed, which moves old ones to trash/
   queue/summarize/             summarize jobs, with its own failed/
-  tmp/                         copies made by coal open, summarizer work dirs
-  trash/                       removed manifests, never deleted
+  tmp/                         copies made by coal open (removed after 24 hours, at coal open and coal serve start), summarizer work dirs
+  trash/                       removed manifests and pruned failed events, never deleted
   logs/                        daemon.log, mcp.log, coal.log (hook and store errors), metrics.jsonl
   .git/                        history of manifests/ (ADR-014); .gitignore keeps the rest out
   .git.lock, .index.lock, .config.lock, .history-pending
 ```
+
+Secrets in text. A credential a person or model types into a prompt, a message, a next step or any other manifest text is replaced by `[redacted: <rule>]` before it is stored, in `manifests/`, `queue/`, `sessions/` and the git history, and again when a manifest is read, so older manifests never feed `index.db`, the CLI, the MCP server or the SessionStart line with a secret. One rule list (`internal/secrets`) serves this and the body scan that skips artifacts that look like secrets. What it redacts, where it applies, what git history from before the change keeps, and how to scrub it are in `docs/04-INTENT-MANIFEST.md`, "Secrets and redaction". Artifact bodies are skipped, not redacted: a body with a possible secret is recorded as `skipped` with a blind hash and never copied.
 
 ### F2. Daemon
 
@@ -94,13 +96,14 @@ One binary. `--home <dir>` on any command overrides `COAL_HOME` and `~/.coal`. I
 - `coal add --intent "..." [--goal "..."] [--status s] [--tag t]... [--artifact path]...` records a manifest in your own words
 - `coal find [query...] [--status s] [--limit n] [--json]` searches; with no query, lists manifests newest first. Prints a table: id, summary, status, last activity, artifact count, with a snippet line under each row. `--json` prints an array of rows in the API shape
 - `coal show <id>` prints the manifest as JSON
-- `coal open <id> [--artifact n]` opens a fresh copy of the artifact (made under `tmp/`) with the OS default handler; `n` counts from 1 in manifest order and defaults to 1. ADR-017 (Proposed) gives the no-flag form place behaviour; until it is accepted, `coal open <id>` opens the first artifact.
+- `coal open <id> [--artifact n]` opens a fresh copy of the artifact (made under `tmp/`) with the OS default handler; `n` counts from 1 in manifest order and defaults to 1. At each `coal open` and at `coal serve` start, copies that `coal open` made in `tmp/` more than 24 hours ago are removed (only files named like its copies; summarizer work directories and symlinks are left alone). ADR-017 (Proposed) gives the no-flag form place behaviour; until it is accepted, `coal open <id>` opens the first artifact.
 - `coal rename <id> "<summary>"` sets `intent.summary` in your own words and `intent.source` to `user`
 - `coal rm <id>` moves a manifest to `trash/`; nothing is deleted
-- `coal purge <hash> [--yes]` deletes an artifact body that holds a secret and marks every version that used it `skipped: "purged"`; the one exception to never deleting
+- `coal purge <hash> [--yes] [--force]` deletes an artifact body that holds a secret and marks every version that used it `skipped: "purged"`; the one exception to never deleting. Each purged version's `hash` becomes the salted blind hash of the body, computed before the body is deleted, so no plain SHA-256 stays in a manifest. Purge refuses, and deletes nothing, when any manifest file cannot be read, and names those files; `--force` goes on and lists the manifests it could not mark. A second purge of the same hash finds nothing and exits 0. Purge does not remove text in manifest fields, `queue/failed/`, `sessions/`, the data directory's `.git` history (older manifests there keep the plain hash, and COAL never rewrites history), or copies outside the data directory. `docs/04-INTENT-MANIFEST.md` has a scrub recipe you run yourself
+- `coal queue prune --failed [--older-than 30d]` moves events in `queue/failed/` older than the duration (a Go duration or days, default 30d) to `trash/` and prints how many; nothing is deleted
 - `coal reindex` rebuilds `index.db` from `manifests/`
 - `coal validate <file>...` checks manifest files against the schema
-- `coal log <id> [--patch]` shows a manifest's change history (ADR-014)
+- `coal log <id> [--patch]` shows a manifest's change history (ADR-014). Its output is redacted for display, so a secret in a commit from before redaction existed shows as `[redacted: <rule>]`; the history itself is not rewritten
 - `coal stats [--days n]` counts local usage events from `logs/metrics.jsonl`; nothing leaves the machine
 - `coal mcp` runs the MCP server on stdio (used by tool configs)
 - `coal hook <session-start|user-prompt-submit|post-tool-use|stop|session-end>` is what the installed Claude Code hooks run: it reads the hook JSON on stdin, queues the event, and never fails the session

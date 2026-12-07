@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/calebtonn/coal/internal/secrets"
 	"github.com/calebtonn/coal/internal/store"
 )
 
@@ -73,7 +75,9 @@ func logCmd() *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "no recorded history for %s\n", id)
 				return nil
 			}
-			_, err = cmd.OutOrStdout().Write(out.Bytes())
+			// History from before redaction existed can hold a secret. Redact
+			// for display only; the history itself is never rewritten.
+			_, err = io.WriteString(cmd.OutOrStdout(), secrets.Redact(out.String()))
 			return err
 		},
 	}

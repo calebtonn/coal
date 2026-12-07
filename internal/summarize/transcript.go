@@ -15,9 +15,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 
 	"github.com/calebtonn/coal/internal/capture"
+	"github.com/calebtonn/coal/internal/secrets"
 )
 
 // Transcript is what one transcript file holds, as far as COAL cares.
@@ -276,17 +276,16 @@ func FromTranscript(path string, maxBytes int64) (summary, nextStep string, file
 
 // Cut collapses whitespace and cuts s to at most n runes, on a word
 // boundary when there is one in the second half.
+// Credentials are redacted before the cut, so it cannot leave half a key,
+// and the cut never falls inside a redaction marker.
 func Cut(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Join(strings.Fields(secrets.Redact(s)), " ")
 	r := []rune(s)
 	if len(r) <= n {
 		return s
 	}
-	r = r[:n]
-	for i := len(r) - 1; i > n/2; i-- {
-		if unicode.IsSpace(r[i]) {
-			return strings.TrimSpace(string(r[:i]))
-		}
+	if w := secrets.CutWords(s, n); len([]rune(w)) > n/2 {
+		return w
 	}
-	return string(r)
+	return secrets.Cut(s, n)
 }

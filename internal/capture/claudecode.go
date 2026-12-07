@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/calebtonn/coal/internal/manifest"
+	"github.com/calebtonn/coal/internal/secrets"
 )
 
 // ccPayload holds the Claude Code hook input fields COAL reads.
@@ -57,7 +58,9 @@ func FromClaudeCode(hookEvent string, payload []byte) (*Event, error) {
 	case "SessionStart":
 		e.Kind, e.Source, e.Model = KindSessionStart, p.Source, p.Model
 	case "UserPromptSubmit":
-		e.Kind, e.Prompt = KindPrompt, truncate(p.Prompt, MaxText)
+		// Redact before the cap, so a key the cap would cut in half cannot
+		// survive as a fragment.
+		e.Kind, e.Prompt = KindPrompt, truncate(secrets.Redact(p.Prompt), MaxText)
 	case "PostToolUse":
 		switch p.ToolName {
 		case "Write", "Edit", "MultiEdit":
@@ -74,7 +77,7 @@ func FromClaudeCode(hookEvent string, payload []byte) (*Event, error) {
 		e.Kind = KindFileWritten
 	case "Stop":
 		e.Kind = KindTurnEnd
-		e.LastAssistantMessage = headTail(p.LastAssistantMessage, MaxText)
+		e.LastAssistantMessage = headTail(secrets.Redact(p.LastAssistantMessage), MaxText)
 	case "SessionEnd":
 		e.Kind, e.Reason = KindSessionEnd, p.Reason
 	default:

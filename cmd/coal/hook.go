@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -259,8 +262,64 @@ func queueCmd() *cobra.Command {
 		},
 	}
 	drain.Flags().BoolVar(&retry, "retry-failed", false, "move events in queue/failed back into the queue first")
-	q.AddCommand(drain)
+	q.AddCommand(drain, pruneCmd())
 	return q
+}
+
+// parseAge reads a Go duration or a number of days, such as 30d or 1.5d.
+func parseAge(s string) (time.Duration, error) {
+	if num, ok := strings.CutSuffix(s, "d"); ok {
+		days, err := strconv.ParseFloat(num, 64)
+		if err != nil || days < 0 {
+			return 0, fmt.Errorf("%q is not a duration; use 30d or a Go duration such as 720h", s)
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("%q is not a duration; use 30d or a Go duration such as 720h", s)
+	}
+	return d, nil
+}
+
+// pruneCmd is coal queue prune. It moves, never deletes.
+func pruneCmd() *cobra.Command {
+	var failed bool
+	age := "30d"
+	cmd := &cobra.Command{
+		Use:   "prune --failed [--older-than <duration>]",
+		Short: "Move old events from queue/failed/ to trash/ (nothing is deleted)",
+		Long: "Events that could not be folded wait in queue/failed/ until you retry or prune them.\n" +
+			"Each holds up to 8,000 characters of a prompt and of an assistant message, with\n" +
+			"credentials already redacted when the event was written by a version that has the\n" +
+			"redactor; older files may still hold them. prune moves the files older than the\n" +
+			"duration (a Go duration or days, such as 30d, the default) to trash/ and prints how\n" +
+			"many it moved. A file's age is its last modification, which is when the event was\n" +
+			"captured. Empty trash/ yourself when you are sure.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !failed {
+				return errors.New("say what to prune: --failed")
+			}
+			d, err := parseAge(age)
+			if err != nil {
+				return err
+			}
+			home, err := dataHome()
+			if err != nil {
+				return err
+			}
+			n, err := queue.PruneFailed(home, d, time.Now())
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "moved %d events from queue/failed to trash\n", n)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&failed, "failed", false, "prune events in queue/failed/")
+	cmd.Flags().StringVar(&age, "older-than", age, "only events older than this (a Go duration or days, such as 30d)")
+	return cmd
 }
 
 // runSummarizeJobs runs opt-in summarizer jobs (ADR-016). Only this

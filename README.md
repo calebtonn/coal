@@ -72,7 +72,7 @@ coal/
     drift/                      Drift review reports
     poc/                        PLAN, STATUS and DEMO for the implementation
   internal/                     The library: app, capture, daemon, drift, fold, importer, index,
-                                manifest, marker, mcpserver, metrics, paths, queue, store, summarize
+                                manifest, marker, mcpserver, metrics, paths, queue, secrets, store, summarize
   spec/
     intent-manifest.schema.json JSON Schema for the manifest, embedded in the binary
     examples/                   Example manifests

@@ -47,7 +47,7 @@ func TestTokenRules(t *testing.T) {
 		"JWT":            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0." + r("s", 43),
 		"netrc password": "machine example.com login me password hunter2-secret\n",
 	} {
-		if got := register(t, s, m.ID, dir, rule+".txt", "notes\n"+body+"\n"); got != "possible secret: "+rule {
+		if got := register(t, s, m.ID, dir, strings.Fields(rule)[0]+".txt", "notes\n"+body+"\n"); got != "possible secret: "+rule {
 			t.Errorf("%s: skipped %q", rule, got)
 		}
 	}
@@ -80,7 +80,7 @@ func TestReviewTwoFalsePositives(t *testing.T) {
 	}
 	// F2: JWTs in tests and fixtures are samples; elsewhere they are secrets.
 	jwt := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0." + strings.Repeat("s", 43)
-	for _, name := range []string{"auth_test.go", "auth.test.ts", "login.spec.js", "testdata/token.txt",
+	for _, name := range []string{"auth_test.go", "auth.test.ts", "login.spec.js", "testdata/jwt.txt",
 		"fixtures/a.json", "src/__fixtures__/b.json", "src/__tests__/c.js"} {
 		if got := register(t, s, m.ID, dir, name, "token = "+jwt); got != "" {
 			t.Errorf("%s: JWT sample skipped: %q", name, got)
