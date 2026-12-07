@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/calebtonn/coal/internal/manifest"
 	"github.com/google/uuid"
@@ -85,9 +87,17 @@ func ProjectRoot(cwd string) string {
 	}
 }
 
+// warn logs a marker warning. Tests swap it out.
+var warn = func(format string, args ...any) {
+	log.Printf("marker: "+format, args...)
+}
+
 // commonDir returns the git directory holding config and info/ for the
 // repo at root, following a .git file (worktrees, submodules) and its
-// commondir. It is "" when root has no .git.
+// commondir. It is "" when root has no .git, or when the resolved git
+// directory is not allowed for root (#62): it must sit inside the
+// project, or look like a git directory (a .git path or a *.git bare
+// repo) owned by the current user and not world-writable.
 func commonDir(root string) string {
 	dotgit := filepath.Join(root, ".git")
 	fi, err := os.Stat(dotgit)
@@ -110,17 +120,65 @@ func commonDir(root string) string {
 			gitdir = filepath.Join(root, gitdir)
 		}
 	}
+	if !allowGitDir(gitdir, root) {
+		warn("ignoring gitdir %s for %s: not a trusted git directory", gitdir, root)
+		return ""
+	}
 	if b, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
 		common := strings.TrimSpace(string(b))
 		if !filepath.IsAbs(common) {
 			common = filepath.Join(gitdir, common)
 		}
 		gitdir = common
+		if !allowGitDir(gitdir, root) {
+			warn("ignoring gitdir %s for %s: not a trusted git directory", gitdir, root)
+			return ""
+		}
 	}
 	if fi, err := os.Stat(gitdir); err != nil || !fi.IsDir() {
 		return ""
 	}
 	return gitdir
+}
+
+// allowGitDir reports whether dir may be used as the git directory for
+// the repo at root. Symlinks are resolved on both sides. A path inside
+// the project is allowed; a path outside it is allowed only when it
+// looks like a git directory, is owned by the current user, and is not
+// world-writable, which covers worktrees and submodules whose common
+// dir lives in another checkout.
+func allowGitDir(dir, root string) bool {
+	dir = resolve(dir)
+	root = resolve(root)
+	if under(dir, root) {
+		return true
+	}
+	if !looksLikeGitDir(dir) {
+		return false
+	}
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	if fi.Mode().Perm()&0o002 != 0 {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
+}
+
+// looksLikeGitDir reports whether p is a .git directory, sits under
+// one, or is a bare repo named *.git.
+func looksLikeGitDir(p string) bool {
+	for d := p; ; d = filepath.Dir(d) {
+		base := filepath.Base(d)
+		if base == ".git" || strings.HasSuffix(base, ".git") {
+			return true
+		}
+		if d == filepath.Dir(d) {
+			return false
+		}
+	}
 }
 
 // Unanchored reports whether dir is too broad to anchor an intent: the
@@ -379,7 +437,7 @@ func exclude(root string) error {
 		return nil
 	}
 	info := filepath.Join(gd, "info")
-	if err := os.MkdirAll(info, 0o755); err != nil {
+	if err := os.MkdirAll(info, 0o700); err != nil {
 		return err
 	}
 	path := filepath.Join(info, "exclude")

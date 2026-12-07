@@ -1,6 +1,7 @@
 package marker
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -396,6 +397,55 @@ func TestWorktreeExclude(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(gd, "info")); err == nil {
 		t.Error("wrote info/ in the worktree gitdir")
+	}
+}
+
+// TestGitDirOutsideProjectIgnored covers #62: a .git file that points
+// at a directory outside the project must not be followed for exclude
+// writes or remote reads.
+func TestGitDirOutsideProjectIgnored(t *testing.T) {
+	base := sandbox(t)
+	proj := mkdir(t, base, "proj")
+	outside := mkdir(t, base, "outside")
+	if err := os.WriteFile(filepath.Join(outside, "config"), []byte("[remote \"origin\"]\nurl = git@evil.example/x.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, ".git"), []byte("gitdir: "+outside+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var logged string
+	old := warn
+	warn = func(format string, args ...any) { logged = fmt.Sprintf(format, args...) }
+	t.Cleanup(func() { warn = old })
+
+	if got := OriginRemote(proj); got != "" {
+		t.Errorf("OriginRemote read a gitdir outside the project: %q", got)
+	}
+	if logged == "" {
+		t.Error("ignored gitdir produced no log line")
+	}
+	if err := Write(proj, manifest.NewID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "info")); err == nil {
+		t.Error("created info/ outside the project")
+	}
+	if _, _, ok := Read(proj); !ok {
+		t.Error("project marker was not written")
+	}
+
+	// A relative gitdir that escapes the project is also ignored.
+	logged = ""
+	rel := mkdir(t, base, "rel")
+	if err := os.WriteFile(filepath.Join(rel, ".git"), []byte("gitdir: ../outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := OriginRemote(rel); got != "" {
+		t.Errorf("relative escaped gitdir was followed: %q", got)
+	}
+	if logged == "" {
+		t.Error("escaped relative gitdir produced no log line")
 	}
 }
 
