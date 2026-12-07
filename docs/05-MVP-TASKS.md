@@ -18,7 +18,7 @@
 - T13: M8 (`scripts/demo.sh`, `docs/poc/DEMO.md`). No recording yet.
 - Checks: `make check` (run by CI, with the `internal/drift` tests) and the drift review keep this file, the other docs and the site in line with the code; `docs/07-DRIFT.md` says what each enforces and how to read a failure.
 
-T12, T13 and T14 are left, in that order. T14 is the gate. Five open bugs, #21, #23, #27, #28 and #31, must be fixed before it starts (#20, #22, #24 and #25 are fixed; #26 is not a gate bug, ADR-020): `session_attached` and `resume_acted` undercount (#21); two test packages fail on macOS (#23, #31); the `.coal` marker schema URL returns 404 (#27); `intent.summary` is a hard 200-character cut (#28); `coal resume` and the marker match compare a symlink-resolved cwd against an unresolved stored path key, so projects under `/var` on macOS get no record (#31).
+T12, T13 and T14 are left, in that order. T14 is the gate. Four open bugs, #21, #27, #28 and #31, must be fixed before it starts (#20, #22, #23, #24 and #25 are fixed; #26 is not a gate bug, ADR-020): `session_attached` and `resume_acted` undercount (#21); one test package fails on macOS (#31); the `.coal` marker schema URL returns 404 (#27); `intent.summary` is a hard 200-character cut (#28); `coal resume` and the marker match compare a symlink-resolved cwd against an unresolved stored path key, so projects under `/var` on macOS get no record (#31).
 
 Each task has acceptance criteria. A task is not done until they pass. Commit after each task.
 
@@ -29,7 +29,7 @@ Each task has acceptance criteria. A task is not done until they pass. Commit af
 - `cmd/coal/main.go` holds the cobra root with the `--home` flag; `coal version` prints `coal 0.1.0-poc (go1.27.3)`; the data directory comes from `--home`, then `COAL_HOME`, then `~/.coal` (`internal/paths`). Each command registers itself from its own file, so new commands do not touch `main.go`
 - `Makefile` targets: `build` (to `.sandbox/bin/coal`), `test`, `vet`, `fmt`, `check`, `web`, `dev`, `e2e`, `demo`, `demo-init`. `.gitignore` excludes `.sandbox/`, `.coal/`, `web/dist/` and `_site/`
 - The Makefile finds Go on `PATH`; `GO=/path/to/go` overrides it (#25, fixed)
-- **Accept:** `make build && .sandbox/bin/coal version` prints the version and `make vet` is clean (both verified on macOS on 2026-11-07); `make test` exits 0, which it does not yet on macOS, where two packages fail (#23, #31)
+- **Accept:** `make build && .sandbox/bin/coal version` prints the version and `make vet` is clean (both verified on macOS on 2026-11-07); `make test` exits 0, which it does not yet on macOS, where one package fails (#31)
 
 ### T02. Manifest types and validation
 - **Done:** M1. `spec/intent-manifest.schema.json` is the hand-written JSON Schema 2020-12 for Intent Manifest 0.1, with `$id` `https://coalmine.io/schema/intent-manifest/0.1.json`; `spec/embed.go` embeds it in the binary as `spec.IntentManifestSchema`. There is no generator: the schema is the source and the Go types follow it
@@ -138,12 +138,12 @@ Each task has acceptance criteria. A task is not done until they pass. Commit af
 - **Accept:** recording exists; `scripts/demo.sh` passes steps 1 to 4 and step 5a twice in a row from a fresh sandbox on a machine other than the author's. Step 5b may SKIP. #48
 
 ### T14. Decision gate
-- Not started. Before the gate week begins, fix these five open bugs, one issue and one pull request to `main` each (#20, #22, #24 and #25 are fixed; #26 is not a gate bug, ADR-020): #21 `session_attached` and `resume_acted` count only file writes and `resume_shown` counts every SessionStart source, so the two gate ratios read 0%; #23 the importer resolves symlinks too late, so projects under `/tmp` or `/var` on macOS lose artifacts on import; #27 the `.coal` marker `$schema` URL returns 404; #28 `intent.summary` is a hard 200-character word cut; #31 `coal resume` and the marker match compare a symlink-resolved cwd against an unresolved stored path key, so projects under `/var` on macOS get no record. Tracked in #49
+- Not started. Before the gate week begins, fix these four open bugs, one issue and one pull request to `main` each (#20, #22, #23, #24 and #25 are fixed; #26 is not a gate bug, ADR-020): #21 `session_attached` and `resume_acted` count only file writes and `resume_shown` counts every SessionStart source, so the two gate ratios read 0%; #27 the `.coal` marker `$schema` URL returns 404; #28 `intent.summary` is a hard 200-character word cut; #31 `coal resume` and the marker match compare a symlink-resolved cwd against an unresolved stored path key, so projects under `/var` on macOS get no record. Tracked in #49
 - Before the gate week starts, `make check` and the drift review (`docs/07-DRIFT.md`) are run clean: no failures and no known-failure line left in `internal/drift/known.txt` for a closed issue
 - Use COAL for real for one week. Every day, log: did it capture what I built, did I find things by intent, did it get in the way
 - Write `docs/RETRO.md` with the answers and a recommendation: continue to Phase 2, pivot, or stop. The retro reads `coal stats --days 7` alongside the daily notes. `coal stats` counts `coal_find` calls by client tool, resume lines shown, resume lines acted on, sessions attached, manifests created, renames, purges and `coal resume` launches, and prints two ratios: acted on over shown, and attached over attached plus created. Until #21 is fixed, acted and attached count only a session that writes a file into the matched manifest, and shown counts every SessionStart source, so both ratios read 0%. A suggested bar: resume is acted on more often than it is ignored, and there is fewer than one manual merge per ten sessions
 - Schema 0.1 stays Draft until the retro and freezes there (ADR-019)
-- **Accept:** the five gate bugs above are closed; retro written; decision made (#49, ADR-020)
+- **Accept:** the four gate bugs above are closed; retro written; decision made (#49, ADR-020)
 
 ## Deferred (explicitly not now)
 
