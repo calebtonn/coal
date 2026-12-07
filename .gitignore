@@ -14,3 +14,13 @@ _site/
 
 # Locally built binary at the repo root (never commit this)
 /coal
+
+# Go build outputs (the binary at the repo root is covered by /coal above)
+/cmd/coal/coal
+/bin/
+*.exe
+*.test
+*.out
+coverage.*
+*.prof
+/tmp/
