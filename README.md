@@ -32,6 +32,8 @@ It runs on your machine. The record is a folder of JSON files you can read with 
 
 ## Install
 
+This puts `coal`, the one program COAL is, on your computer. The five-minute walkthrough in [docs/demo.md](docs/demo.md) builds it from source instead; you can use the `coal` you install here for it too, once there is a tagged release.
+
 You do not need Go, Homebrew or an account. You do need to be comfortable typing commands in a terminal: on a Mac, open the Terminal app (press Command-Space, type Terminal); on Linux, open any terminal. Paste this line and press Return:
 
 ```

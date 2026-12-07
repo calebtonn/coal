@@ -104,6 +104,30 @@ fi
 kill "$(cat "$tmp/redir.pid" 2>/dev/null)" 2>/dev/null || true
 wait "$(cat "$tmp/redir.pid" 2>/dev/null)" 2>/dev/null || true
 
+step "installer refuses a destination that is a directory"
+isdir="$tmp/isdir-bin"
+mkdir -p "$isdir/coal"
+expect_fail "COAL_INSTALL_DIR/coal is a directory" COAL_INSTALL_DIR="$isdir" COAL_DOWNLOAD_BASE="$artifacts"
+grep -q 'is a directory' "$tmp/neg.out" || { echo "no directory message:" >&2; cat "$tmp/neg.out" >&2; exit 1; }
+[ -d "$isdir/coal" ] && [ -z "$(ls -A "$isdir/coal")" ] || { echo "the directory $isdir/coal was changed" >&2; exit 1; }
+
+step "no Installed line when the installed binary does not run"
+bad="$tmp/badver"
+mkdir -p "$bad/x"
+os=$(uname -s | tr 'A-Z' 'a-z')
+case $(uname -m) in x86_64 | amd64) arch=amd64 ;; arm64 | aarch64) arch=arm64 ;; *) arch=unknown ;; esac
+cp "$artifacts"/checksums.txt "$bad/"
+printf '#!/bin/sh\necho "coal: boom" >&2\nexit 3\n' >"$bad/x/coal"
+chmod 755 "$bad/x/coal"
+name=$(awk -v s="_${os}_${arch}.tar.gz" '{ n = length($2) } n > length(s) && substr($2, n - length(s) + 1) == s && $2 ~ /^coal_/ { print $2; exit }' "$artifacts/checksums.txt")
+(cd "$bad/x" && tar -czf "../$name" coal)
+if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$bad/$name" | awk '{print $1}'); else sum=$(shasum -a 256 "$bad/$name" | awk '{print $1}'); fi
+awk -v n="$name" -v s="$sum" '$2 == n { print s "  " n; next } { print }' "$artifacts/checksums.txt" >"$bad/checksums.txt"
+badbin="$tmp/badver-bin"
+expect_fail "installed binary fails its version check" COAL_INSTALL_DIR="$badbin" COAL_DOWNLOAD_BASE="$bad"
+if grep -q '^Installed ' "$tmp/neg.out"; then echo "printed Installed although the version check failed:" >&2; cat "$tmp/neg.out" >&2; exit 1; fi
+grep -q 'did not run' "$tmp/neg.out" || { echo "no version-check message:" >&2; cat "$tmp/neg.out" >&2; exit 1; }
+
 step "install: curl | sh equivalent"
 COAL_DOWNLOAD_BASE=$artifacts sh "$repo/scripts/install.sh"
 

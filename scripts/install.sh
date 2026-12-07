@@ -191,6 +191,11 @@ failing, please report it at https://github.com/$repo/issues"
 	mkdir -p "$dir" || die "cannot create $dir; set COAL_INSTALL_DIR to a directory you can write to"
 	# Absolute, so the PATH advice below works from any directory.
 	dir=$(cd "$dir" && pwd) || die "cannot enter $dir"
+	# mv would move the binary into a directory of that name instead of
+	# replacing a file, so refuse before writing anything.
+	if [ -d "$dir/coal" ]; then
+		die "$dir/coal is a directory, not the coal program; move or remove it, or set COAL_INSTALL_DIR to another directory. Nothing was installed."
+	fi
 	# Copy beside the target, then rename, so a running coal is never overwritten in place.
 	install_tmp=$(mktemp "$dir/.coal.XXXXXX") || die "cannot write to $dir; set COAL_INSTALL_DIR to a directory you can write to"
 	if ! { cp "$work/x/coal" "$install_tmp" && chmod 755 "$install_tmp" && mv -f "$install_tmp" "$dir/coal"; }; then
@@ -200,7 +205,13 @@ failing, please report it at https://github.com/$repo/issues"
 	fi
 	install_tmp=
 
-	say "Installed $("$dir/coal" version) to $dir/coal"
+	# Say "Installed" only once the installed binary runs and reports a version.
+	if ! installed_version=$("$dir/coal" version 2>&1); then
+		die "the file was copied to $dir/coal, but it did not run: $installed_version
+If this is an upgrade, the previous coal was replaced by this one. Run the install
+command again. If it keeps failing, please report it at https://github.com/$repo/issues"
+	fi
+	say "Installed $installed_version to $dir/coal"
 
 	run=coal
 	case ":$PATH:" in
