@@ -28,7 +28,7 @@ The argument, if given, is an ADR number: `$ARGUMENTS`. With no argument, this i
 ## Procedure
 
 1. Confirm the branch and the state of the tree with `git status` and `git log -1`. Note the commit in the report header.
-2. Build the binary if it is not there: `make GO=/path/to/go build` (Go is wherever the person told you; `~/.local/go/bin/go` is the Makefile default). You need `.sandbox/bin/coal help` and `coal <cmd> --help` as evidence for every command claim. `adapter`, `import` and `queue` have subcommands of their own: run `--help` on each of those too (`coal adapter install --help`, `coal queue drain --help`, and so on), since a flag claim about one of them can only be checked there.
+2. Build the binary if it is not there: `make build` (Go is on `PATH`; pass `GO=/path/to/go` if the person keeps it elsewhere). You need `.sandbox/bin/coal help` and `coal <cmd> --help` as evidence for every command claim. `adapter`, `import` and `queue` have subcommands of their own: run `--help` on each of those too (`coal adapter install --help`, `coal queue drain --help`, and so on), since a flag claim about one of them can only be checked there.
 3. Read the vision, in this order, and collect claims as you go. A claim is any sentence that says what COAL does, has, stores, requires, or will do in Phase 1. Keep a running list with `path:line` for each.
    - `site/index.html`, the vision for people who do not read the repo. Read the whole file, including the mockups and the manifest excerpt.
    - `README.md` and `CONTRIBUTING.md`.

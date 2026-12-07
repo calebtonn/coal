@@ -1,7 +1,7 @@
 name: CI
 
 # Builds, vets and tests the Go module on Linux and macOS, runs the demo
-# without the UI step, and runs `make check` (gofmt, vet, the drift tests
+# without the UI step (on macOS under stock /bin/bash 3.2 and BSD tools), and runs `make check` (gofmt, vet, the drift tests
 # and the site build). Runs on every pull request and on every push to main.
 on:
   pull_request:
@@ -28,58 +28,82 @@ jobs:
         with:
           persist-credentials: false
 
-      # The scripts need GNU bash 4+ and GNU coreutils (realpath -m). macOS
-      # ships bash 3 and BSD tools, so install the GNU ones and put them
-      # first on PATH. coreutils installs its tools as grealpath and so on;
-      # the gnubin directory holds them under their plain names.
-      - name: Install GNU tools (macOS)
-        if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
-        run: |
-          brew install bash coreutils jq
-          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
-
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
 
       - name: Vet
-        run: make GO=$(which go) vet
+        run: make vet
 
       - name: Build
-        run: make GO=$(which go) build
+        run: make build
 
       - name: Test
         if: runner.os != 'macOS'
-        run: make GO=$(which go) test
+        run: make test
 
       # On macOS the packages with known darwin failures run in a separate
       # soft step below; everything else must pass here.
       - name: Test (macOS, packages that must pass)
         if: runner.os == 'macOS'
-        run: go test $(go list ./... | grep -v /node_modules/ | grep -v -E '/(cmd/coal|internal/importer/claudecode|internal/store)$')
+        run: go test $(go list ./... | grep -v /node_modules/ | grep -v -E '/(cmd/coal|internal/store)$')
 
       # Known darwin failures, each with its issue:
-      #   #23 internal/importer/claudecode
       #   #31 cmd/coal (the resume tests fail when the project path goes through the /var symlink)
       #   #24 internal/store
       # The PR that closes each issue removes its package from this list and
       # from the exclusion in the step above. When this list is empty, delete
-      # this step and the one above and run plain `make GO=$(which go) test`
+      # this step and the one above and run plain `make test`
       # on macOS too. Never exclude a package without an issue number beside it.
       - name: Test (macOS, known failures)
         if: runner.os == 'macOS'
         continue-on-error: true
-        run: go test ./cmd/coal ./internal/importer/claudecode ./internal/store
+        run: go test ./cmd/coal ./internal/store
 
       # SKIP_BUILD skips the UI build, which needs Bun and the unpublished
       # ../web-framework checkout (#26). DEMO_SKIP_UI skips the built-UI
       # assertion (step 5b); the daemon, API and preview checks still run.
+      # Linux runs the demo through make with bash 5.
       - name: Demo
-        run: SKIP_BUILD=1 DEMO_SKIP_UI=1 make GO=$(which go) demo
+        if: runner.os != 'macOS'
+        run: SKIP_BUILD=1 DEMO_SKIP_UI=1 make demo
+
+      # macOS runs the scripts the way a stock Mac does: Apple's /bin/bash
+      # 3.2, the BSD tools in /usr/bin, and nothing from Homebrew on PATH
+      # except go and the tools symlinked below. No GNU bash, coreutils, realpath -m
+      # or timeout is available to them. Recent macOS date supports %N, so the
+      # now_ms perl/python fallback is forced with a stub date in a step below.
+      - name: Demo (macOS, stock bash 3.2 and BSD tools)
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          /bin/bash --version | head -1
+          case "$(/bin/bash -c 'echo $BASH_VERSION')" in 3.2.*) ;; *) echo "/bin/bash is not 3.2" >&2; exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/tools"
+          # jq, python3 and git are Homebrew installs on the GitHub macOS
+          # image, so they vanish if PATH is cut down to /usr/bin:/bin.
+          # Symlink only the tools the scripts need; do not put Homebrew
+          # or coreutils gnubin on PATH.
+          for cmd in jq python3 git curl perl make; do
+            p=$(command -v "$cmd") || { echo "missing $cmd" >&2; exit 1; }
+            ln -sf "$p" "$RUNNER_TEMP/tools/$cmd"
+          done
+          export PATH="$RUNNER_TEMP/tools:$(dirname "$(command -v go)"):/usr/bin:/bin:/usr/sbin:/sbin"
+          if command -v timeout >/dev/null; then echo "timeout is on PATH; the macOS job must not have it" >&2; exit 1; fi
+          if realpath -m / >/dev/null 2>&1; then echo "GNU realpath is on PATH" >&2; exit 1; fi
+          # Force the now_ms fallback: a date that fails on %N, in a subshell.
+          (
+            mkdir -p "$RUNNER_TEMP/stub"
+            printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/stub/date"
+            chmod +x "$RUNNER_TEMP/stub/date"
+            PATH="$RUNNER_TEMP/stub:$PATH"
+            /bin/bash -c 'set -e; . scripts/portable.sh; n=$(now_ms); case "$n" in ""|*[!0-9]*) echo "now_ms fallback gave: $n" >&2; exit 1 ;; esac'
+          )
+          make build
+          export SKIP_BUILD=1 DEMO_SKIP_UI=1
+          /bin/bash scripts/demo.sh
+          /bin/bash scripts/replay-session.sh >/dev/null
+          COAL_HOME="$PWD/.sandbox/coal" /bin/bash scripts/mcp-smoke.sh | tail -1
 
   check:
     runs-on: ubuntu-latest
@@ -92,4 +116,4 @@ jobs:
         with:
           go-version-file: go.mod
       - name: make check
-        run: make GO=$(which go) check
+        run: make check

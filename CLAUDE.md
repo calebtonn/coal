@@ -70,10 +70,10 @@ Set by `COAL_HOME` or the `--home` flag; the default is `~/.coal`.
 
 ## Commands
 
-The Makefile looks for Go at `~/.local/go/bin/go`. Point `GO=` at your Go 1.27 if it lives elsewhere.
+The Makefile finds Go on `PATH`; `GO=/path/to/go` overrides it, and `~/.local/go/bin/go` is the fallback when `go` is not on `PATH`.
 
 ```
-make GO=/path/to/go build   # builds .sandbox/bin/coal
+make build                  # builds .sandbox/bin/coal
 make test
 make vet
 make demo                   # runs make web build, then the five definition-of-done steps in a fresh .sandbox/demo-*/
@@ -83,7 +83,7 @@ make web                    # builds the UI; needs Bun and the sibling web-frame
 make e2e                    # builds the UI and the binary, then drives the UI in headless Chromium
 ```
 
-The scripts need GNU bash 4+, GNU coreutils, `jq`, `curl` and `python3`. On macOS, `brew install bash coreutils jq` and put them first on `PATH`.
+The scripts need `jq`, `curl` and `python3`, and run on stock macOS (bash 3.2, BSD tools) as well as Linux. Keep them that way: no bash 4 features (`coproc`, `exec {fd}`, `mapfile`, associative arrays), no `realpath -m`, `timeout` or `date +%N`; `scripts/portable.sh` has the replacements. CI runs them under `/bin/bash` 3.2 on macOS.
 
 `make web`, `make e2e` and a plain `make demo` need `../web-framework`, a checkout of `@davenicoll/web-framework` next to this repo; the package is not published (#26). Without it the binary still builds, `/` serves a page saying the UI is not built, and the demo runs as `SKIP_BUILD=1 make demo` after `make build`, where steps 1 to 5a pass and step 5b, the built-UI check, fails; with `DEMO_SKIP_UI=1` as well, 5b is recorded as SKIP and the demo exits 0.
 
@@ -98,7 +98,7 @@ export COAL_HOME=$PWD/.sandbox/coal
 
 ## Checks
 
-`make GO=/path/to/go check` runs after `vet` and `build`: gofmt over `cmd`, `internal` and `spec`, `go vet`, the drift tests in `internal/drift`, and the site build into a temporary directory with a byte comparison of the published schema against `spec/intent-manifest.schema.json`. Run it before opening a pull request. CI (`.github/workflows/ci.yml`) runs vet, build, the tests and the demo without the UI step on Ubuntu and macOS, and `make check` on Ubuntu.
+`make check` runs after `vet` and `build`: gofmt over `cmd`, `internal` and `spec`, `go vet`, the drift tests in `internal/drift`, and the site build into a temporary directory with a byte comparison of the published schema against `spec/intent-manifest.schema.json`. Run it before opening a pull request. CI (`.github/workflows/ci.yml`) runs vet, build, the tests and the demo without the UI step on Ubuntu and macOS, and `make check` on Ubuntu.
 
 Pull request rules: one PR per issue; the docs and the site that describe the behavior change in the same PR, or none describe it; `make check` is green. The template in `.github/pull_request_template.md` asks for each one.
 

@@ -97,7 +97,7 @@ func recorded(root string, ms []*manifest.Manifest) string {
 	}
 	for _, m := range ms {
 		for _, c := range m.Contexts {
-			if c.Kind == marker.KindPath && c.Key == root {
+			if c.Kind == marker.KindPath && resolve(c.Key) == resolve(root) {
 				return m.ID
 			}
 		}
@@ -138,19 +138,42 @@ pick:
 	}
 }
 
+// resolve returns an absolute, symlink-free form of p. When p does not
+// exist it resolves the deepest existing ancestor and appends the missing
+// remainder. It never fails: if nothing can be resolved it returns the
+// cleaned absolute path.
+func resolve(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	rest := filepath.Base(p)
+	for cur := filepath.Dir(p); ; cur = filepath.Dir(cur) {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if filepath.Dir(cur) == cur {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+	}
+}
+
+// under reports whether path is root or inside it, after resolving
+// symlinks on both sides. A symlink inside root that points out is not under.
 func under(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-		return false
+	rr, rp := resolve(root), resolve(path)
+	if rp == rr {
+		return true
 	}
-	// Compare resolved paths too, so a symlinked parent cannot point out.
-	rr, err1 := filepath.EvalSymlinks(root)
-	rp, err2 := filepath.EvalSymlinks(path)
-	if err1 != nil || err2 != nil {
-		return false
+	prefix := rr
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
 	}
-	rel, err = filepath.Rel(rr, rp)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	return strings.HasPrefix(rp, prefix)
 }
 
 // Accept creates a manifest for every proposal not already recorded and
