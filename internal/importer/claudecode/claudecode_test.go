@@ -8,6 +8,7 @@ import (
 
 	"github.com/calebtonn/coal/internal/app"
 	"github.com/calebtonn/coal/internal/index"
+	"github.com/calebtonn/coal/internal/manifest"
 	"github.com/calebtonn/coal/internal/marker"
 	"github.com/calebtonn/coal/internal/store"
 )
@@ -56,7 +57,7 @@ func setup(t *testing.T) (root, projects string, a *app.App) {
 func byRoot(t *testing.T, plan *Plan, root string) *Proposal {
 	t.Helper()
 	for _, p := range plan.Proposals {
-		if p.Root == root {
+		if resolve(p.Root) == resolve(root) {
 			return p
 		}
 	}
@@ -157,5 +158,109 @@ func TestHomeRootNotDuplicated(t *testing.T) {
 	again, _ := Propose(a, projects)
 	if p := byRoot(t, again, filepath.Join(root, "notes")); p.AlreadyRecorded == "" {
 		t.Error("a project at the home directory was proposed again")
+	}
+}
+
+func TestProposeRootThroughSymlink(t *testing.T) {
+	root, projects, a := setup(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	// Rewrite the transcripts so their paths go through the symlink.
+	err := filepath.Walk(projects, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || !fi.Mode().IsRegular() || !strings.HasSuffix(p, ".jsonl") {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(p, []byte(strings.ReplaceAll(string(b), root, link)), 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Propose(a, projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := byRoot(t, plan, filepath.Join(root, "budget"))
+	if len(p.Artifacts) != 1 || filepath.Base(p.Artifacts[0]) != "index.html" {
+		t.Fatalf("artifacts through a symlinked parent: %v", p.Artifacts)
+	}
+}
+
+func TestUnder(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(parts ...string) string { return filepath.Join(append([]string{base}, parts...)...) }
+	for _, d := range []string{"proj/sub/deep", "proj-evil", "out"} {
+		if err := os.MkdirAll(mk(d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"proj/a.txt", "proj/sub/deep/b.txt", "proj-evil/f", "out/secret"} {
+		if err := os.WriteFile(mk(f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := map[string]string{
+		"parentlink":       base,
+		"proj/dirout":      mk("out"),
+		"proj/fileout":     mk("out", "secret"),
+		"proj/filein":      mk("proj", "a.txt"),
+		"realproj-symlink": mk("proj"),
+	}
+	for l, target := range links {
+		if err := os.Symlink(target, mk(l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name       string
+		root, path string
+		want       bool
+	}{
+		{"inside", mk("proj"), mk("proj", "a.txt"), true},
+		{"root itself", mk("proj"), mk("proj"), true},
+		{"nested", mk("proj"), mk("proj", "sub", "deep", "b.txt"), true},
+		{"symlinked root parent", mk("parentlink", "proj"), mk("proj", "a.txt"), true},
+		{"symlinked path parent", mk("proj"), mk("parentlink", "proj", "a.txt"), true},
+		{"symlinked root itself", mk("realproj-symlink"), mk("proj", "a.txt"), true},
+		{"symlink inside pointing inside", mk("proj"), mk("proj", "filein"), true},
+		{"sibling sharing a prefix", mk("proj"), mk("proj-evil", "f"), false},
+		{"symlinked dir pointing outside", mk("proj"), mk("proj", "dirout", "secret"), false},
+		{"symlinked file pointing outside", mk("proj"), mk("proj", "fileout"), false},
+		{"dotdot escape", mk("proj"), mk("proj") + "/../out/secret", false},
+		{"dotdot escape to prefix sibling", mk("proj"), mk("proj") + "/../proj-evil/f", false},
+		{"missing path under existing root", mk("proj"), mk("proj", "sub", "nope", "c.txt"), true},
+		{"missing path under symlinked root", mk("parentlink", "proj"), mk("proj", "nope", "c.txt"), true},
+		{"missing root", mk("gone"), mk("proj", "a.txt"), false},
+		{"missing root, path under it", mk("gone"), mk("gone", "x"), true},
+		{"filesystem root", string(filepath.Separator), mk("proj", "a.txt"), true},
+	}
+	for _, c := range cases {
+		if got := under(c.root, c.path); got != c.want {
+			t.Errorf("%s: under(%q, %q) = %v, want %v", c.name, c.root, c.path, got, c.want)
+		}
+	}
+}
+
+func TestRecordedMatchesUnresolvedPathContext(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	m := &manifest.Manifest{ID: "m1", Contexts: []manifest.Context{{Kind: marker.KindPath, Key: link}}}
+	if got := recorded(real, []*manifest.Manifest{m}); got != "m1" {
+		t.Fatalf("recorded = %q, want m1", got)
+	}
+	other := &manifest.Manifest{ID: "m2", Contexts: []manifest.Context{{Kind: marker.KindPath, Key: real + "-evil"}}}
+	if got := recorded(real, []*manifest.Manifest{other}); got != "" {
+		t.Fatalf("recorded matched a sibling: %q", got)
 	}
 }

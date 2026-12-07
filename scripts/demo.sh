@@ -9,13 +9,6 @@ set -uo pipefail
 . "$(dirname "$0")/sandbox-guard.sh"
 cd "$repo"
 echo "bash: $BASH_VERSION"
-echo "realpath: $(command -v realpath)"
-# The scripts need GNU realpath (-m). Apple's /bin/realpath lacks it, and
-# the failure would otherwise surface only inside step 1's replay output.
-realpath -m / >/dev/null 2>&1 || {
-	echo "realpath -m is not supported by $(command -v realpath); put GNU coreutils first on PATH (on macOS: brew install coreutils and add \$(brew --prefix coreutils)/libexec/gnubin)" >&2
-	exit 1
-}
 
 coal="$sandbox/bin/coal"
 if [ "${SKIP_BUILD:-}" != 1 ]; then
@@ -76,11 +69,11 @@ fi
 
 step "2. Another tool finds it over MCP and reads the artifact"
 why=""
-coproc MCP { timeout 15 "$coal" mcp 2>>"$demo/mcp.err"; }
-mcp_send() { printf '%s\n' "$1" >&"${MCP[1]}"; }
+mcp_start "$demo/mcp.err" 15 "$coal" mcp
+mcp_send() { printf '%s\n' "$1" >&3; }
 mcp_wait() { # mcp_wait <id>: print the response line for that request id
 	local line
-	while IFS= read -r -t 10 line <&"${MCP[0]}"; do
+	while IFS= read -r -t 10 line <&4; do
 		if [ "$(jq -r '.id // empty' <<<"$line" 2>/dev/null)" = "$1" ]; then
 			printf '%s' "$line"
 			return 0
@@ -101,8 +94,7 @@ if [ -n "$found_id" ]; then
 	read_out=$(mcp_wait 3)
 	echo "  coal_read_artifact: $(jq -r '[.result.content[]?.text // empty] | join(" ") | .[0:80]' <<<"$read_out" 2>/dev/null | tr '\n' ' ')..."
 fi
-exec {MCP[1]}>&-
-wait "$MCP_PID" 2>/dev/null
+mcp_stop
 if [ -z "$init" ]; then why="no initialize response"
 elif [ "$found_id" != "$id" ]; then why="coal_find returned '${found_id}', want $id"
 elif ! grep -q "Household budget" <<<"${read_out:-}"; then why="coal_read_artifact did not return the HTML"
@@ -112,10 +104,10 @@ check "2. coal_find over MCP returns the manifest and coal_read_artifact returns
 step "3. A new session in the project shows where the work left off"
 why=""
 newsid=$(python3 -I -c 'import uuid; print(uuid.uuid4())')
-start=$(date +%s%N)
+start=$(now_ms)
 resume=$(sed -e "s#/PROJECT/budget#$project#g" -e "s#8d2a4f3b-6c5e-4f90-8b12-3c4d5e6f7a81#$newsid#g" \
 	testdata/claude-code/session-start-resume.json | "$coal" hook session-start)
-printf 'hook %-20s %4d ms (new session)\n' session-start $((($(date +%s%N) - start) / 1000000)) >>"$timings"
+printf 'hook %-20s %4d ms (new session)\n' session-start $(($(now_ms) - start)) >>"$timings"
 msg=$(jq -r .systemMessage <<<"$resume" 2>/dev/null)
 ctx=$(jq -r .hookSpecificOutput.additionalContext <<<"$resume" 2>/dev/null)
 echo "  systemMessage: $msg"
