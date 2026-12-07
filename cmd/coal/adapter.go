@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -88,9 +89,16 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// commandMarker ends every hook command COAL writes. Claude Code runs hook
+// commands through sh -c (checked on 2026-12-07 with Claude Code 2.1.337 on
+// Linux: $0 was /bin/sh and its parent was claude), so a trailing comment is
+// inert and tells a reader of settings.json whose hook this is. Like _coal it
+// is a hint; the matcher accepts commands with or without it.
+const commandMarker = "# coal-managed"
+
 // hookCommand is the shell command one hook runs.
 func hookCommand(bin, home, arg string) string {
-	cmd := shellQuote(bin) + " hook " + arg
+	cmd := shellQuote(bin) + " hook " + arg + " " + commandMarker
 	if home != "" {
 		cmd = paths.EnvHome + "=" + shellQuote(home) + " " + cmd
 	}
@@ -166,6 +174,8 @@ func shellWords(s string) (words []string, ok bool) {
 			i++
 			cur.WriteRune(rs[i])
 			have = true
+		case c == '#' && !have: // a comment runs to the end of the command
+			i = len(rs)
 		case c == ' ' || c == '\t':
 			if have {
 				words = append(words, cur.String())
@@ -312,9 +322,19 @@ func editSettingsWith(path, bin, home string, install bool, warn func(string)) e
 	if len(bytes.TrimSpace(old)) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(old))
 		dec.UseNumber() // numbers go back out as written, not through float64
-		if err := dec.Decode(&settings); err != nil {
+		var top any
+		if err := dec.Decode(&top); err != nil {
 			return fmt.Errorf("%s is not valid JSON: %w", path, err)
 		}
+		// Exactly one value: trailing data would be dropped on rewrite.
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			return fmt.Errorf("%s is not valid JSON: unexpected data after the first value; nothing was changed", path)
+		}
+		obj, isObj := top.(map[string]any)
+		if !isObj {
+			return fmt.Errorf("%s is not a JSON object (the settings file must be {...}); nothing was changed", path)
+		}
+		settings = obj
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
 	if hooks == nil {

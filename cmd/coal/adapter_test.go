@@ -193,6 +193,7 @@ func stripOwnerKey(t *testing.T, path string) {
 		t.Fatal("no marker to strip")
 	}
 	b = []byte(strings.ReplaceAll(string(b), "\"_coal\": true", "\"x\": 1"))
+	b = []byte(strings.ReplaceAll(string(b), " "+commandMarker, ""))
 	os.WriteFile(path, b, 0o600)
 }
 
@@ -281,6 +282,8 @@ func TestCoalHookProgram(t *testing.T) {
 		"COAL_HOME=/x /opt/coal/bin/coal hook stop",
 		"COAL_HOME='/a b' '/Users/me/My Tools/coal' hook stop",
 		"A=1 B=2 coal hook stop",
+		"/opt/coal/bin/coal hook stop # coal-managed",
+		"COAL_HOME=/x /opt/coal/bin/coal hook stop # anything",
 	} {
 		if _, ok := coalHookProgram(h(c), "Stop", ""); !ok {
 			t.Errorf("%q not matched", c)
@@ -330,6 +333,33 @@ func TestAdapterRoundTripValues(t *testing.T) {
 	for _, want := range []string{"12345678901234567890", "1.50", "a && b <c>"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("%q changed:\n%s", want, b)
+		}
+	}
+}
+
+// Trailing data and non-object values are errors; the file is not touched and
+// no .bak is made.
+func TestAdapterRejectsBadJSON(t *testing.T) {
+	for name, body := range map[string]string{
+		"trailing junk": "{\"env\":{\"K\":\"v\"}} junk\n",
+		"second object": "{\"a\":1}\n{\"b\":2}\n",
+		"null":          "null\n",
+		"array":         "[1,2]\n",
+		"string":        "\"x\"\n",
+		"number":        "7\n",
+	} {
+		p := filepath.Join(t.TempDir(), "settings.json")
+		writeSettings(t, p, body, 0o600)
+		for _, install := range []bool{true, false} {
+			if _, err := editSettings(p, testBin, "", install); err == nil {
+				t.Errorf("%s: install=%v accepted", name, install)
+			}
+		}
+		if b, _ := os.ReadFile(p); string(b) != body {
+			t.Errorf("%s: file changed to %q", name, b)
+		}
+		if _, err := os.Stat(p + ".bak"); err == nil {
+			t.Errorf("%s: .bak written", name)
 		}
 	}
 }

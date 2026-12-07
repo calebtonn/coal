@@ -198,7 +198,7 @@ func TestAdapterRoundTrip(t *testing.T) {
 	if s.Model != "opus" || len(s.Hooks) != 5 || len(s.Hooks["Stop"]) != 2 || s.Hooks["Stop"][0].Hooks[0].Command != "notify-send done" {
 		t.Fatalf("settings:\n%s", b)
 	}
-	want := "COAL_HOME='" + filepath.Join(dir, "coal home") + "' " + shellQuote(bin) + " hook stop"
+	want := "COAL_HOME='" + filepath.Join(dir, "coal home") + "' " + shellQuote(bin) + " hook stop " + commandMarker
 	if got := s.Hooks["Stop"][1].Hooks[0].Command; got != want {
 		t.Errorf("command = %q, want %q", got, want)
 	}
