@@ -35,7 +35,7 @@ abspath() {
 # perl (stock on macOS and Linux), then python3.
 now_ms() {
 	local n
-	n=$(date +%s%N 2>/dev/null)
+	n=$(date +%s%N 2>/dev/null || true)
 	case "$n" in
 	*[!0-9]* | "")
 		if command -v perl >/dev/null 2>&1; then
@@ -55,6 +55,7 @@ mcp_start() {
 	local err=$1 secs=$2
 	shift 2
 	MCP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/coal-mcp.XXXXXX") || return 1
+	trap mcp_stop EXIT INT
 	mkfifo "$MCP_DIR/in" "$MCP_DIR/out" || return 1
 	"$@" <"$MCP_DIR/in" >"$MCP_DIR/out" 2>>"$err" &
 	MCP_PID=$!
@@ -66,10 +67,15 @@ mcp_start() {
 	MCP_WD=$!
 }
 
-# mcp_stop: close stdin so the server exits, reap it, clean up.
+# mcp_stop: close stdin so the server exits, reap it, clean up. Safe to call
+# twice, and it removes the EXIT/INT trap mcp_start set.
 mcp_stop() {
-	exec 3>&- 4<&-
-	wait "$MCP_PID" 2>/dev/null || true
-	kill "$MCP_WD" 2>/dev/null || true
+	trap - EXIT INT
+	[ -n "${MCP_DIR:-}" ] || return 0
+	exec 3>&- 4<&- 2>/dev/null || true
+	[ -n "${MCP_WD:-}" ] && kill "$MCP_WD" 2>/dev/null
+	[ -n "${MCP_PID:-}" ] && { wait "$MCP_PID" 2>/dev/null || true; }
 	rm -rf "$MCP_DIR"
+	MCP_DIR="" MCP_PID="" MCP_WD=""
+	return 0
 }

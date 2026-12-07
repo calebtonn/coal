@@ -71,8 +71,9 @@ jobs:
 
       # macOS runs the scripts the way a stock Mac does: Apple's /bin/bash
       # 3.2, the BSD tools in /usr/bin, and nothing from Homebrew on PATH
-      # except go and jq (jq is symlinked into its own directory). No GNU bash,
-      # coreutils, realpath -m, timeout or date +%N is available to them.
+      # except go and the tools symlinked below. No GNU bash, coreutils, realpath -m
+      # or timeout is available to them. Recent macOS date supports %N, so the
+      # now_ms perl/python fallback is forced with a stub date in a step below.
       - name: Demo (macOS, stock bash 3.2 and BSD tools)
         if: runner.os == 'macOS'
         run: |
@@ -91,6 +92,14 @@ jobs:
           export PATH="$RUNNER_TEMP/tools:$(dirname "$(command -v go)"):/usr/bin:/bin:/usr/sbin:/sbin"
           if command -v timeout >/dev/null; then echo "timeout is on PATH; the macOS job must not have it" >&2; exit 1; fi
           if realpath -m / >/dev/null 2>&1; then echo "GNU realpath is on PATH" >&2; exit 1; fi
+          # Force the now_ms fallback: a date that fails on %N, in a subshell.
+          (
+            mkdir -p "$RUNNER_TEMP/stub"
+            printf '#!/bin/sh\nexit 1\n' > "$RUNNER_TEMP/stub/date"
+            chmod +x "$RUNNER_TEMP/stub/date"
+            PATH="$RUNNER_TEMP/stub:$PATH"
+            /bin/bash -c 'set -e; . scripts/portable.sh; n=$(now_ms); case "$n" in ""|*[!0-9]*) echo "now_ms fallback gave: $n" >&2; exit 1 ;; esac'
+          )
           make build
           export SKIP_BUILD=1 DEMO_SKIP_UI=1
           /bin/bash scripts/demo.sh
