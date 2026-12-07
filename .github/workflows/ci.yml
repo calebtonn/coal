@@ -81,7 +81,14 @@ jobs:
           /bin/bash --version | head -1
           case "$(/bin/bash -c 'echo $BASH_VERSION')" in 3.2.*) ;; *) echo "/bin/bash is not 3.2" >&2; exit 1 ;; esac
           mkdir -p "$RUNNER_TEMP/tools"
-          ln -sf "$(command -v jq)" "$RUNNER_TEMP/tools/jq"
+          # jq, python3 and git are Homebrew installs on the GitHub macOS
+          # image, so they vanish if PATH is cut down to /usr/bin:/bin.
+          # Symlink only the tools the scripts need; do not put Homebrew
+          # or coreutils gnubin on PATH.
+          for cmd in jq python3 git curl perl make; do
+            p=$(command -v "$cmd") || { echo "missing $cmd" >&2; exit 1; }
+            ln -sf "$p" "$RUNNER_TEMP/tools/$cmd"
+          done
           export PATH="$RUNNER_TEMP/tools:$(dirname "$(command -v go)"):/usr/bin:/bin:/usr/sbin:/sbin"
           if command -v timeout >/dev/null; then echo "timeout is on PATH; the macOS job must not have it" >&2; exit 1; fi
           if realpath -m / >/dev/null 2>&1; then echo "GNU realpath is on PATH" >&2; exit 1; fi

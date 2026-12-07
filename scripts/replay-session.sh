@@ -50,7 +50,7 @@ send() { # send <hook> <payload file>
 	start=$(now_ms)
 	sed "s#/PROJECT/budget#$project#g" "$payloads/$2" | "$coal" hook "$1"
 	end=$(now_ms)
-	printf 'hook %-20s %4d ms\n' "$1" $(((end - start) / 1000000)) >&2
+	printf 'hook %-20s %4d ms\n' "$1" $((end - start)) >&2
 }
 
 echo "== replaying session 1 in $project" >&2
