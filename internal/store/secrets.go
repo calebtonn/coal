@@ -29,11 +29,26 @@ var deniedNames = []string{
 }
 
 // sensitiveDirs, under the home directory, and sensitiveRoots are never
-// read at all: everything below them is skipped.
+// read at all: everything below them is skipped. The macOS entries do not
+// exist on Linux and cost nothing there. They are matched without regard
+// to case, because APFS is case-insensitive by default and a path spelled
+// ~/library/keychains opens the same files; on Linux that over-refuses a
+// differently-cased directory, which is acceptable.
 var (
 	sensitiveDirs = []string{".ssh", ".aws", ".config/gh", ".kube", ".docker", ".gnupg", ".password-store",
-		".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".local/share/keyrings", ".claude"}
-	sensitiveRoots = []string{"/etc", "/proc", "/sys"}
+		".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge",
+		".local/share/keyrings", ".claude",
+		"Library/Keychains", "Library/Cookies", "Library/Application Support/Firefox",
+		"Library/Application Support/Google/Chrome", "Library/Application Support/Chromium",
+		"Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
+		"Library/Safari", "Library/Messages", "Library/Mail",
+		"Library/Application Support/com.apple.TCC",
+		"Library/Application Support/1Password", "Library/Application Support/Arc",
+		"Library/Application Support/Vivaldi", "Library/Application Support/com.operasoftware.Opera",
+		"Library/Application Support/Slack", "Library/Application Support/Signal",
+		"Library/Application Support/Discord", "Library/Group Containers", "Library/Containers",
+		"Library/Accounts", ".config/op", ".config/gcloud", ".azure"}
+	sensitiveRoots = []string{"/etc", "/proc", "/sys", "/private/etc", "/private/var/db", "/Library/Keychains"}
 )
 
 // tokenRules are body patterns that look like credentials. The rule
@@ -105,29 +120,76 @@ func ruleMatches(i int, body []byte) bool {
 }
 
 // sensitiveLocation returns a skipped note when any of the paths lies in
-// a credentials directory, or "".
-func sensitiveLocation(paths ...string) string {
-	home, _ := os.UserHomeDir()
+// a credentials directory or in the COAL data directory, or "". Home and
+// data dir are each compared as given and with symlinks resolved: on
+// macOS $TMPDIR, and so HOME, can sit under /var, a link to /private/var.
+// Matching is by whole path components, never by string prefix.
+func (s *Store) sensitiveLocation(paths ...string) string {
+	homes := dirForms(os.UserHomeDir)
+	data := dirForms(func() (string, error) { return filepath.Abs(s.dir) })
 	for _, p := range paths {
+		p = stripFirmlink(p)
+		for _, d := range data {
+			if underFold(p, d) {
+				return "sensitive location: COAL data dir"
+			}
+		}
 		for _, root := range sensitiveRoots {
-			if under(p, root) {
+			if underFold(p, root) {
 				return "sensitive location: " + root
 			}
 		}
-		if home == "" {
-			continue
-		}
-		for _, d := range sensitiveDirs {
-			if under(p, filepath.Join(home, d)) {
-				return "sensitive location: ~/" + d
+		for _, h := range homes {
+			for _, d := range sensitiveDirs {
+				if underFold(p, filepath.Join(h, d)) {
+					return "sensitive location: ~/" + d
+				}
 			}
 		}
 	}
 	return ""
 }
 
+// stripFirmlink drops a leading /System/Volumes/Data component. On macOS
+// /System/Volumes/Data/Users/x is the same place as /Users/x, and
+// EvalSymlinks does not resolve it because it is a firmlink, not a link.
+// Whole components only: /System/Volumes/Database is left alone.
+func stripFirmlink(p string) string {
+	const fl = "/System/Volumes/Data"
+	if len(p) >= len(fl) && strings.EqualFold(p[:len(fl)], fl) {
+		if len(p) == len(fl) {
+			return "/"
+		}
+		if p[len(fl)] == '/' {
+			return p[len(fl):]
+		}
+	}
+	return p
+}
+
+// dirForms returns the directory get reports and, when it differs, its
+// form with symlinks resolved.
+func dirForms(get func() (string, error)) []string {
+	d, err := get()
+	if err != nil || d == "" {
+		return nil
+	}
+	d = filepath.Clean(d)
+	if r, err := filepath.EvalSymlinks(d); err == nil && r != d {
+		return []string{d, r}
+	}
+	return []string{d}
+}
+
+// under reports whether p is dir or lies below it.
 func under(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
+// underFold is under without regard to case.
+func underFold(p, dir string) bool {
+	n := len(dir)
+	return len(p) >= n && strings.EqualFold(p[:n], dir) && (len(p) == n || p[n] == filepath.Separator)
 }
 
 // secretRule returns a skipped note, or "" when the artifact looks safe.

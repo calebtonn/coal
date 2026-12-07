@@ -39,25 +39,7 @@ jobs:
         run: make build
 
       - name: Test
-        if: runner.os != 'macOS'
         run: make test
-
-      # On macOS the packages with known darwin failures run in a separate
-      # soft step below; everything else must pass here.
-      - name: Test (macOS, packages that must pass)
-        if: runner.os == 'macOS'
-        run: go test $(go list ./... | grep -v /node_modules/ | grep -v -E '/internal/store$')
-
-      # Known darwin failures, each with its issue:
-      #   #24 internal/store
-      # The PR that closes each issue removes its package from this list and
-      # from the exclusion in the step above. When this list is empty, delete
-      # this step and the one above and run plain `make test`
-      # on macOS too. Never exclude a package without an issue number beside it.
-      - name: Test (macOS, known failures)
-        if: runner.os == 'macOS'
-        continue-on-error: true
-        run: go test ./internal/store
 
       # SKIP_BUILD skips the UI build, which needs Bun and the unpublished
       # ../web-framework checkout (#26). DEMO_SKIP_UI skips the built-UI

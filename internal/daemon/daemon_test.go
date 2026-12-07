@@ -24,6 +24,7 @@ import (
 	"github.com/calebtonn/coal/internal/app"
 	"github.com/calebtonn/coal/internal/index"
 	"github.com/calebtonn/coal/internal/manifest"
+	"github.com/calebtonn/coal/internal/marker"
 	"github.com/calebtonn/coal/internal/store"
 )
 
@@ -231,7 +232,18 @@ func TestArtifacts(t *testing.T) {
 	}
 
 	// A path artifact: must be absolute and a regular file.
-	file := filepath.Join(t.TempDir(), "notes.md")
+	// It must also lie in one of the manifest's project directories.
+	proj := t.TempDir()
+	if _, err := a.Update(m.ID, 0, func(m *manifest.Manifest) error {
+		m.Contexts = []manifest.Context{{Kind: "path", Key: proj}}
+		return nil
+	}, store.Op{Tool: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := marker.Write(proj, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(proj, "notes.md")
 	os.WriteFile(file, []byte("# Notes"), 0o600)
 	res, body = do(t, srv, "POST", "/api/manifests/"+m.ID+"/artifacts", `{"path":"notes.md"}`)
 	want(t, res, body, 400)
