@@ -1,26 +1,9 @@
 # Changelog
 
-All notable changes to COAL are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions are the `v*` tags that trigger a release (ADR-021). There is no tagged release yet.
+All notable changes to COAL are recorded here. Versions are the `v*` tags that trigger a release (ADR-021). There is no tagged release yet.
 
-## [Unreleased]
+## Unreleased
 
-### Added
-
-- Install without Go (#47, ADR-021): `scripts/install.sh` downloads a release binary for macOS or Linux, amd64 or arm64, verifies its SHA-256 and installs it to `~/.local/bin`. A pushed `v*` tag builds the release with GoReleaser as a draft and attaches build provenance, which `gh attestation verify` can check.
-- `coal init` prints the next steps: the `coal adapter install claude-code --settings` command and the exact MCP server JSON for the running binary.
-- A clean-machine install test in CI (`.github/workflows/install-test.yml`) that removes Go, runs the installer and follows the README to a recorded manifest.
-- `coal version` prints the release tag in a release build.
-
-### Changed
-
-- The README starts with the install command and a quickstart; building from source is a section for contributors.
-- `coal adapter install` and `uninstall` recognize COAL's hooks by their command (`[ENV=v] <program named coal> hook <event>`, with the event of the hook group it sits in), not by a marker, because Claude Code strips unknown keys from hooks (anthropics/claude-code#88113). Hooks written by an older path of this binary, or by a coal that no longer exists, are replaced; a different coal that exists is kept and a warning says how to remove it. Hook commands end with `# coal-managed`, and handlers carry `"_coal": true`, as hints only (#61).
-- Hook and MCP paths are no longer symlink-resolved; the `coal` on `PATH` is used when it is the running binary.
-- `coal hook` ignores a trailing `#` comment in its arguments, so `# coal-managed` still works if the hook is not run through a shell.
-- The install command is `curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases/latest/download/install.sh | sh`. `install.sh` is a release asset, runs inside `main`, downloads over https only (plain http only to loopback, with a numeric port and no redirects), validates `COAL_VERSION`, and verifies build attestations with `gh` when it is logged in. The release workflow refuses a tag that is not on `main` and runs `make check` first.
-
-### Fixed
-
-- `coal adapter install` rejects a settings file with trailing data or a non-object value (including `null`) instead of dropping data or panicking (#61).
-- `coal adapter install` no longer loosens file permissions: `settings.json.bak` keeps the mode of the file it copies, new files are 0600 and new directories 0700 (#53).
-- `coal adapter install` follows a symlinked settings file instead of replacing the link, refuses a hook event value that is not an array instead of dropping it, keeps numbers as written, and syncs the file before the rename (#61).
+- #47, #53, #61 (T12, ADR-021): one-command install with no Go toolchain. `curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases/latest/download/install.sh | sh` downloads a release binary for macOS or Linux, amd64 or arm64 (built by GoReleaser from a pushed `v*` tag, as a draft, with build provenance), verifies its SHA-256 and, when `gh` is logged in, its build attestation, and installs it to `~/.local/bin`. `coal init` prints the next steps: the `coal adapter install claude-code --settings` command and the exact MCP server JSON. The README starts with this install command and a quickstart; building from source is a section for contributors. A clean-machine install test in CI removes Go, runs the installer and follows the README to a recorded manifest. Also fixed in `coal adapter install`: it no longer loosens file permissions (`settings.json.bak` keeps the source file's mode, new files are 0600, new directories 0700, #53); it follows a symlinked settings file instead of replacing the link, rejects a settings file with trailing data or a non-object value such as `null`, and refuses a hook event value that is not an array instead of dropping it (#61). COAL's hooks are recognized by their command (`[ENV=v] <program named coal> hook <event>`), not by a marker, because Claude Code strips unknown keys from hooks (anthropics/claude-code#88113); hooks for this binary under an older path, or for a coal that no longer exists, are replaced, and a different coal that exists is kept with a warning (#61).
+- #70: a plain-language "What COAL does" section at the top of the README, a five-minute demo of capture, find, and resume in `docs/demo.md` (Phase 1 steps 1 to 4; the built UI stays outside the gate, and the checked run uses `DEMO_SKIP_UI=1`), a docs checklist and a user-impact line on the pull request template, and a line in `CLAUDE.md` that every PR updates the affected docs or says why none changed.
+- #70, brought up to date with main (#68, #67, #69): the five-minute demo asks for Go 1.27, git, `jq`, `curl` and `python3`. The scripts run on stock macOS bash 3.2 and the BSD tools. Resume and `coal import claude-code` find the work when the project path goes through a symlink.

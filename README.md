@@ -12,6 +12,14 @@
   <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-e8a63c">
 </p>
 
+## What COAL does
+
+You use AI tools to make things, such as a page, a script, or a plan. COAL saves those work sessions for you automatically, on your own computer, while you work. Later you look up something you made, such as a budget page, and you get that work back. When you return to the same project, you see the next step before you start, so you pick up where you left off.
+
+COAL is a developer tool today, and a consumer version is the goal.
+
+The five-minute walkthrough is in [docs/demo.md](docs/demo.md).
+
 I use Claude, ChatGPT, Cursor and Claude Code in the same week. Each one produces things: an HTML page, a script, a plan, a decision. Each one forgets what I was doing when the session ends. Last week I spent twenty minutes scrolling through chats looking for a budget tracker I had built, because the only way to find it was to remember which conversation it was in.
 
 COAL keeps a record of that work outside any one tool. For each thing you were working on it stores:
@@ -145,6 +153,7 @@ coal/
     05-MVP-TASKS.md             Ordered build tasks with acceptance criteria
     06-DECISIONS.md             Architecture decision records
     07-DRIFT.md                 Sources of truth in order, make check, the drift review, changing the vision
+    demo.md                     Five-minute walkthrough: save a session, find it, pick up where you left off
     drift/                      Drift review reports
     poc/                        PLAN, STATUS and DEMO for the implementation
   internal/                     The library: app, capture, daemon, drift, fold, importer, index,
