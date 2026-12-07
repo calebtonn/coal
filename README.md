@@ -30,13 +30,90 @@ COAL keeps a record of that work outside any one tool. For each thing you were w
 
 It runs on your machine. The record is a folder of JSON files you can read with any editor. Any tool that speaks MCP can search it and write to it. Start a new session in a folder that has a record and the next step is on screen before you type. Start it with `coal resume` and the first thing the tool says is where you left off.
 
+## Install
+
+This puts `coal`, the one program COAL is, on your computer. The five-minute walkthrough in [docs/demo.md](docs/demo.md) builds it from source instead; you can use the `coal` you install here for it too, once there is a tagged release.
+
+You do not need Go, Homebrew or an account. You do need to be comfortable typing commands in a terminal: on a Mac, open the Terminal app (press Command-Space, type Terminal); on Linux, open any terminal. Paste this line and press Return:
+
+```
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases/latest/download/install.sh | sh
+```
+
+It works on macOS and Linux, on Intel and ARM chips. It downloads one file, `coal`, from this project's GitHub releases, checks that the download is intact (a SHA-256 checksum, which catches a corrupt download but not a tampered release; see `gh attestation verify` below), and puts it in `~/.local/bin` inside your home folder. It does not use `sudo` and changes nothing else on your machine.
+
+**What you will see.** Lines like these, ending in a short "Next" hint:
+
+```
+Installing coal for darwin/arm64
+Checksum OK (coal_0.1.0_darwin_arm64.tar.gz)
+Installed coal 0.1.0 (go1.27.3) to /Users/you/.local/bin/coal
+```
+
+If it says `~/.local/bin is not on your PATH`, copy the `export PATH=...` line it prints into `~/.zshrc` (Mac) or `~/.bashrc` (Linux), then open a new terminal window. Until you do, type the full path it shows instead of `coal`.
+
+**How you know it worked.** Run `coal version`. It prints `coal 0.1.0` followed by a Go version in brackets. If it prints that, you are done with the install. If the installer says `checksum mismatch`, it installed nothing; run the command again, and [open an issue](https://github.com/calebtonn/coal/issues) if it repeats.
+
+**Options.** `COAL_VERSION=v0.1.0` installs a specific release, `COAL_INSTALL_DIR=/some/folder` changes where it goes (put them before `sh`, as in `curl ... | COAL_VERSION=v0.1.0 sh`). Each release also carries a build attestation, which is the check against a tampered release: if you have the GitHub CLI (`gh`) logged in, the installer runs `gh attestation verify` itself and stops if it fails, and otherwise prints "Provenance not verified". You can run it yourself on any download: `gh attestation verify <file> --repo calebtonn/coal`. The decision behind all this is ADR-021.
+
+**Upgrade, uninstall, and your data.** To upgrade, run the install command again. To uninstall, run `coal adapter uninstall claude-code --settings ~/.claude/settings.json`, remove the `coal` entry from your MCP config, then delete `~/.local/bin/coal`. Neither the installer nor the uninstall ever deletes `~/.coal`, where your record lives. If `coal adapter install` warns that your settings have hooks from another `coal`, it left them alone; the warning says how to remove them.
+
+**Downloading from the releases page in a browser** works, but macOS will refuse to open the unsigned binary ("cannot be verified"). Run `xattr -d com.apple.quarantine coal` on it, or allow it in System Settings, Privacy & Security. The `curl` command above does not hit this. COAL is not yet signed or notarized by Apple.
+
+**Still developer-only today.** The install itself is one command, but using COAL afterwards is not yet for everyone. What is missing:
+
+- It runs in a terminal. There is no app, no `.pkg` installer and no window to click; the web page at `http://127.0.0.1:4242` is a placeholder in releases.
+- Capturing your Claude Code sessions means running a command that edits Claude Code's `settings.json`, and connecting Claude Desktop or Cursor means pasting JSON into their config file (`coal init` prints it for you).
+- Homebrew is not offered yet. Windows has no build.
+- There is no tagged release yet, so the install command fails with an error about the latest release until the first one is published. Until then, build from source (below).
+
+## Quickstart: your first recorded manifest
+
+```
+coal init
+```
+
+`coal init` creates `~/.coal` and prints the steps below with your binary's path filled in, including the MCP JSON.
+
+1. **Record what Claude Code builds.** Add the COAL hooks to its settings file. `--settings` is required, because COAL never edits `~/.claude/` on its own; the old file is kept as `settings.json.bak`:
+
+   ```
+   coal adapter install claude-code --settings ~/.claude/settings.json
+   ```
+
+2. **Let AI tools search the record.** Add the server to the MCP config of Claude Desktop or Cursor. `coal init` prints this with the absolute path of the binary:
+
+   ```json
+   {
+     "mcpServers": {
+       "coal": { "command": "/home/you/.local/bin/coal", "args": ["mcp"] }
+     }
+   }
+   ```
+
+3. **Record something.** Run Claude Code in a project directory and ask it to build something; the hooks queue each file it writes, and the daemon (`coal serve`) or `coal queue drain` folds the queue into a manifest. To record one without Claude Code, run this inside a project directory (not your home directory):
+
+   ```
+   coal new --intent "build a budget tracker"
+   ```
+
+4. **See it.**
+
+   ```
+   coal find                 # lists manifests, newest first
+   coal find budget          # searches
+   coal validate ~/.coal/manifests/*.json
+   ```
+
+`.github/workflows/install-test.yml` runs this path on Ubuntu and macOS with Go removed, and reports how long it took; `scripts/install-smoke.sh` is the same thing for a local run. Pre-alpha: run a real session, then `coal resume` in that directory, and see [`docs/poc/DEMO.md`](docs/poc/DEMO.md) for the full demo.
+
 ## Status
 
-Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23, #24 and #25 are fixed, and a tenth, #31, was found on 2026-11-08 after that run and is also fixed. Three Phase 1 gate bugs remain: #21, #27 and #28, and no Go test package fails on macOS any more. #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
+Pre-alpha, and being built in the open. The release and installer above are in the repo and tested in CI, and there is no tagged release yet. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23, #24 and #25 are fixed, and a tenth, #31, was found on 2026-11-08 after that run and is also fixed. Three Phase 1 gate bugs remain: #21, #27 and #28, and no Go test package fails on macOS any more. #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`, and a release ships that page. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
-## Build it
+## Build from source
 
-You need Go 1.27 and git. The demo scripts also need `jq`, `curl` and `python3`; they run under the stock macOS bash 3.2 and BSD tools, so nothing needs installing through Homebrew for them. The Makefile finds Go on `PATH`; pass `GO=/path/to/go` if it is elsewhere.
+For contributors. You need Go 1.27 and git. The demo scripts also need `jq`, `curl` and `python3`; they run under the stock macOS bash 3.2 and BSD tools, so nothing needs installing through Homebrew for them. The Makefile finds Go on `PATH`; pass `GO=/path/to/go` if it is elsewhere.
 
 ```
 make build                              # builds .sandbox/bin/coal
@@ -51,7 +128,7 @@ Run the binary with `COAL_HOME` set, or pass `--home`:
 ```
 export COAL_HOME=$PWD/.sandbox/coal
 .sandbox/bin/coal init
-.sandbox/bin/coal version               # coal 0.1.0-poc and the Go version
+.sandbox/bin/coal version               # coal 0.1.0-poc and the Go version; a release prints its tag
 .sandbox/bin/coal find budget
 ```
 
@@ -65,6 +142,7 @@ coal/
   .github/                      CI and site deploy workflows, the pull request template
   CLAUDE.md                     Instructions for Claude Code
   CONTRIBUTING.md               How to help now
+  .goreleaser.yaml              Release build: darwin and linux, amd64 and arm64
   Makefile                      Build, test and demo targets
   go.mod                        The one Go module
   assets/                       Icon: icon.png plus 16 to 512 px sizes
@@ -86,7 +164,7 @@ coal/
     intent-manifest.schema.json JSON Schema for the manifest, embedded in the binary
     examples/                   Example manifests
   web/                          Web UI: Svelte 5, built with Bun, embedded in the binary
-  scripts/                      Demo, session replay, MCP smoke test, sandbox guard
+  scripts/                      Installer, install smoke test, demo, session replay, MCP smoke test, sandbox guard
   site/                         coalmine.io: the one-page site and the script that publishes it with the schema from spec/
   testdata/claude-code/         Recorded hook payloads and transcripts
 ```

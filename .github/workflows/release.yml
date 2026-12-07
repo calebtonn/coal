@@ -1,0 +1,69 @@
+name: Release
+
+# Publishes prebuilt binaries to GitHub Releases when a version tag is pushed.
+# Nothing else triggers it. GoReleaser reads .goreleaser.yaml: darwin and linux,
+# amd64 and arm64, tar.gz archives and checksums.txt, which scripts/install.sh
+# downloads and verifies (ADR-021). The release is created as a draft; the
+# maintainer publishes it by hand after looking at it. To cut a release:
+# `git tag v0.1.0 && git push origin v0.1.0`. Only the maintainer pushes tags.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # contents: write uploads the release; id-token and attestations: write let
+    # the provenance step sign build attestations with GitHub's own identity.
+    # No secrets beyond the automatic GITHUB_TOKEN are used.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A release is built only from a commit that is on main, so a tag pushed
+      # on a side branch cannot publish. Then the same checks as CI.
+      - name: Tag commit is on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "tag commit $GITHUB_SHA is not on main; refusing to release" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: make check
+        run: make GO=$(which go) check
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.5
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Build provenance: a signed statement that these files came from this
+      # workflow run on this commit. Check one with
+      #   gh attestation verify <archive> --repo calebtonn/coal
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            scripts/install.sh
+
+      # Apple signing and notarization are not configured; see ADR-021 for the
+      # steps and secrets. Nothing here reads a secret other than GITHUB_TOKEN.

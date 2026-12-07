@@ -12,6 +12,8 @@ COAL keeps a record of what you made with AI tools, why, and what is still open.
 
 Everything runs locally inside the repo's `.sandbox/` directory. Nothing touches `~/.coal/` or `~/.claude/`.
 
+The demo script needs a source build (Go 1.27 and the tools in `CLAUDE.md`). To try the commands below with a released binary instead, install it with the one-line installer in the README (no Go needed); `coal init` then prints the adapter and MCP setup steps for that binary.
+
 ## Run it
 
 Prerequisites: Go 1.27 on `PATH` (the Makefile finds it there; set `GO=/path/to/go` if it is elsewhere) and git to build, and `jq`, `curl` and `python3` for the demo scripts. The scripts run on a stock Mac as they come: Apple's `/bin/bash` 3.2 and the BSD tools. You do not need Homebrew bash or GNU coreutils. Bun and the sibling `web-framework` checkout are needed only for the UI build (#26).
@@ -43,7 +45,7 @@ make web build
 export COAL_HOME=$PWD/.sandbox/coal
 alias coal=$PWD/.sandbox/bin/coal
 
-coal init
+coal init                   # creates the data dir and prints the adapter and MCP setup steps
 coal add --intent "Household budget tracker as a single HTML page" --artifact README.md
 coal find budget
 coal show <id>              # an id prefix of 8 or more characters works

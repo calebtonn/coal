@@ -48,14 +48,31 @@ func init() {
 	register(queueCmd)
 }
 
+// dropHookCommentArgs drops a trailing "# ..." that arrived as argv, so
+// `coal hook session-start # coal-managed` works even when the hook is not
+// run through a shell (Security L8 / macOS).
+func dropHookCommentArgs(args []string) []string {
+	for i, a := range args {
+		if a == "#" {
+			return args[:i]
+		}
+	}
+	return args
+}
+
+func hookPositionalArgs(_ *cobra.Command, args []string) error {
+	return cobra.ExactArgs(1)(nil, dropHookCommentArgs(args))
+}
+
 func hookCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:       "hook <session-start|user-prompt-submit|post-tool-use|stop|session-end>",
 		Short:     "Run a Claude Code hook: read its JSON on stdin and queue the event",
 		Long:      "Run a Claude Code hook. It never fails the session: errors go to logs/coal.log and the hook exits 0.",
-		Args:      cobra.ExactArgs(1),
+		Args:      hookPositionalArgs,
 		ValidArgs: []string{"session-start", "user-prompt-submit", "post-tool-use", "stop", "session-end"},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			args = dropHookCommentArgs(args)
 			stdin := cmd.InOrStdin()
 			// The opt-in summarizer runs claude -p, which is itself a
 			// Claude Code session with these hooks. Capturing it would
