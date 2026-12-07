@@ -95,14 +95,23 @@ func hookCommand(bin, home, arg string) string {
 	return cmd
 }
 
-// isOurs reports whether a hook handler runs `coal hook <event>` for
-// one of the adapter's events, from any directory, so a moved or
-// rebuilt binary replaces its old entries instead of adding more. The
-// running binary bin also counts under any name.
+// ownerKey marks a hook handler COAL wrote. Claude Code ignores keys it
+// does not know. It is how install and uninstall find COAL's own entries
+// after the binary moved, without matching other tools' hooks.
+const ownerKey = "_coal"
+
+// isOurs reports whether a hook handler is one COAL installed: it carries
+// the ownerKey marker, or, for a handler written before the marker
+// existed, its command runs this binary bin by its exact path as
+// `[COAL_HOME=...] <bin> hook <event>`. A program that is merely named
+// coal is not ours.
 func isOurs(h any, bin string) bool {
 	m, ok := h.(map[string]any)
 	if !ok {
 		return false
+	}
+	if v, _ := m[ownerKey].(bool); v {
+		return true
 	}
 	c, _ := m["command"].(string)
 	for _, ah := range adapterHooks {
@@ -110,11 +119,7 @@ func isOurs(h any, bin string) bool {
 		if !found {
 			continue
 		}
-		fields := strings.Fields(prog)
-		if len(fields) == 0 {
-			continue
-		}
-		if p := strings.Trim(fields[len(fields)-1], `'"`); filepath.Base(p) == "coal" || p == bin || strings.HasSuffix(prog, shellQuote(bin)) {
+		if q := shellQuote(bin); prog == q || strings.HasSuffix(prog, " "+q) {
 			return true
 		}
 	}
@@ -127,13 +132,30 @@ func isOurs(h any, bin string) bool {
 // to <file>.bak, which is never overwritten, and the new file is written
 // atomically.
 func editSettings(path, bin, home string, install bool) error {
+	// A settings file that is a symlink (a dotfiles manager) is edited
+	// where it points; the link stays. A dangling link is an error, not a
+	// reason to replace it with a regular file.
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("%s is a symlink that cannot be followed: %w", path, err)
+		}
+		path = resolved
+	}
 	old, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	// New files and directories are private; an existing file keeps its mode.
+	mode := fs.FileMode(0o600)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
 	settings := map[string]any{}
 	if len(bytes.TrimSpace(old)) > 0 {
-		if err := json.Unmarshal(old, &settings); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(old))
+		dec.UseNumber() // numbers go back out as written, not through float64
+		if err := dec.Decode(&settings); err != nil {
 			return fmt.Errorf("%s is not valid JSON: %w", path, err)
 		}
 	}
@@ -143,6 +165,15 @@ func editSettings(path, bin, home string, install bool) error {
 			return fmt.Errorf("%s: \"hooks\" is not an object", path)
 		}
 		hooks = map[string]any{}
+	}
+	if install {
+		for _, h := range adapterHooks {
+			if v, exists := hooks[h.event]; exists {
+				if _, ok := v.([]any); !ok {
+					return fmt.Errorf("%s: hooks.%s is not an array, so COAL cannot add to it; fix or remove it and run install again (file unchanged)", path, h.event)
+				}
+			}
+		}
 	}
 	for event, v := range hooks {
 		groups, ok := v.([]any)
@@ -176,7 +207,7 @@ func editSettings(path, bin, home string, install bool) error {
 	}
 	if install {
 		for _, h := range adapterHooks {
-			handler := map[string]any{"type": "command", "command": hookCommand(bin, home, h.arg)}
+			handler := map[string]any{"type": "command", "command": hookCommand(bin, home, h.arg), ownerKey: true}
 			if h.timeout > 0 {
 				handler["timeout"] = h.timeout
 			}
@@ -193,32 +224,36 @@ func editSettings(path, bin, home string, install bool) error {
 	} else {
 		settings["hooks"] = hooks
 	}
-	data, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(settings); err != nil {
 		return err
 	}
-	data = append(data, '\n')
+	data := buf.Bytes()
 	if bytes.Equal(data, old) {
 		return nil
 	}
 	// Keep the first .bak: it holds the settings from before COAL.
 	if _, err := os.Stat(path + ".bak"); old != nil && errors.Is(err, fs.ErrNotExist) {
-		if err := writeFileAtomic(path+".bak", old); err != nil {
+		// The copy is never looser than the file it came from.
+		if err := writeFileAtomic(path+".bak", old, mode); err != nil {
 			return err
 		}
 	}
-	return writeFileAtomic(path, data)
+	return writeFileAtomic(path, data, mode)
 }
 
-func writeFileAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+// writeFileAtomic writes data to path through a temp file in the same
+// directory, synced before the rename, with permissions mode. Missing
+// parent directories are created 0700; existing ones are left alone.
+func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	mode := fs.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp") // created 0600
 	if err != nil {
 		return err
 	}
@@ -226,11 +261,19 @@ func writeFileAtomic(path string, data []byte) error {
 	if err == nil {
 		err = f.Chmod(mode)
 	}
+	if err == nil {
+		err = f.Sync()
+	}
 	if err = errors.Join(err, f.Close()); err == nil {
 		err = os.Rename(f.Name(), path)
 	}
 	if err != nil {
 		os.Remove(f.Name())
+		return err
 	}
-	return err
+	if d, derr := os.Open(dir); derr == nil { // make the rename durable; best effort
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
