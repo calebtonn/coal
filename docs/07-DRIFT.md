@@ -26,7 +26,7 @@ Either way the site and `docs/02-SPEC.md` change in the same PR as the acceptanc
 
 ## What `make check` enforces
 
-`make GO=/path/to/go check` runs after `vet` and `build`:
+`make check` runs after `vet` and `build`:
 
 - `gofmt -l` over `cmd`, `internal` and `spec` must print nothing.
 - `go vet` over the module.
