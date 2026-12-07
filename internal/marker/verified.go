@@ -16,15 +16,20 @@ import (
 //   - it is a regular file, not a link, of at most 64 KiB;
 //   - it is owned by the current user;
 //   - it holds a valid UUIDv7 manifest and at least one id among manifest
-//     and manifests satisfies known, so the store has that record. A .coal
-//     that came with a cloned repo, an archive, or an MCP client names no
-//     record in this store and counts for nothing;
+//     and manifests satisfies known(id, dir). The store's known requires
+//     that the named record exists and has a path context in this folder,
+//     the kind coal new, the hooks or the importer write. A .coal that
+//     came with a cloned repo, an archive, or a download, even one that
+//     names a real record whose project is somewhere else, counts for
+//     nothing;
+//   - it has exactly one hard link, so a second name cannot stand in for
+//     a marker the store already trusts;
 //   - its directory is not Unanchored (the root, the home directory or a
 //     parent of it).
 //
 // A marker that fails is skipped and the walk continues upward. Nothing at
 // or above an Unanchored directory is read.
-func FindVerified(cwd string, known func(id string) bool) (dir string, ok bool) {
+func FindVerified(cwd string, known func(id, dir string) bool) (dir string, ok bool) {
 	for d := resolve(cwd); ; d = filepath.Dir(d) {
 		if Unanchored(d) {
 			return "", false
@@ -38,9 +43,9 @@ func FindVerified(cwd string, known func(id string) bool) (dir string, ok bool) 
 	}
 }
 
-func verifiedAt(path string, known func(id string) bool) bool {
+func verifiedAt(path string, known func(id, dir string) bool) bool {
 	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 64<<10 || !ownedByUs(fi) {
+	if err != nil || !singleOwnedFile(fi) {
 		return false
 	}
 	// Open without following a link swapped in after the Lstat, and check
@@ -51,7 +56,7 @@ func verifiedAt(path string, known func(id string) bool) bool {
 	}
 	defer f.Close()
 	fst, err := f.Stat()
-	if err != nil || !fst.Mode().IsRegular() || fst.Size() > 64<<10 || !ownedByUs(fst) || !os.SameFile(fi, fst) {
+	if err != nil || !singleOwnedFile(fst) || !os.SameFile(fi, fst) {
 		return false
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 64<<10+1))
@@ -63,7 +68,7 @@ func verifiedAt(path string, known func(id string) bool) bool {
 		return false
 	}
 	for _, id := range listWith(m.Manifests, m.Manifest) {
-		if known(id) {
+		if known(id, filepath.Dir(path)) {
 			return true
 		}
 	}
@@ -73,4 +78,14 @@ func verifiedAt(path string, known func(id string) bool) bool {
 func ownedByUs(fi os.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && int(st.Uid) == os.Getuid()
+}
+
+// singleOwnedFile reports a regular file we own, of at most 64 KiB, with
+// exactly one hard link.
+func singleOwnedFile(fi os.FileInfo) bool {
+	if !fi.Mode().IsRegular() || fi.Size() > 64<<10 || !ownedByUs(fi) {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && uint64(st.Nlink) == 1
 }

@@ -68,7 +68,9 @@ func TestRegisterPathConfinement(t *testing.T) {
 	}
 }
 
-// The COAL data dir is never registered, whatever the manifest's roots (#55).
+// Over MCP the data dir is outside the marked folder, so it is refused
+// with the same confinement error as any other outside path, including
+// through a project link, and nothing is stored (#55, #58).
 func TestRegisterRefusesDataDir(t *testing.T) {
 	f := setup(t)
 	dir := f.app.Store.Dir()
@@ -81,17 +83,15 @@ func TestRegisterRefusesDataDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"skippedHashSalt":"x"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A project link into the data dir.
 	link := filepath.Join(f.proj(), "cfg.json")
 	if err := os.Symlink(filepath.Join(dir, "config.json"), link); err != nil {
 		t.Fatal(err)
 	}
 	before := artifactBodies(t, f)
 	for _, p := range []string{filepath.Join(dir, "config.json"), filepath.Join(dir, "queue", "e.json"), link} {
-		var reg RegisterOutput
-		res := f.call("coal_register_artifact", map[string]any{"manifestId": f.id, "path": p}, &reg)
-		if res.IsError || reg.Artifact.Skipped != "sensitive location: COAL data dir" || reg.Artifact.Size != nil {
-			t.Errorf("%s: %v %s %+v", p, res.IsError, resText(res), reg.Artifact)
+		res := f.call("coal_register_artifact", map[string]any{"manifestId": f.id, "path": p}, nil)
+		if !res.IsError || !strings.Contains(resText(res), "is not inside a folder where COAL is in use") {
+			t.Errorf("%s: %v %s", p, res.IsError, resText(res))
 		}
 	}
 	if n := artifactBodies(t, f); n != before {

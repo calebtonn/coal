@@ -77,7 +77,7 @@ A file or URI produced during a session. Registered artifacts are copied into co
   - `POST /api/manifests` create
   - `GET /api/manifests/:id` full manifest; `:id` is the id or a unique prefix of 8 or more characters
   - `PATCH /api/manifests/:id` partial update. `If-Match: "<rev>"` makes it compare-and-swap: a stale rev gets 412 with the current manifest as the body and nothing is written. A patch that changes state stamps `ext["io.coalmine.state"]` with `recordedBy: "coal-web"`.
-  - `POST /api/manifests/:id/artifacts` register an artifact. JSON body: `{path}` (absolute path to a regular file inside one of the manifest's `path` contexts; anything else is refused, see `docs/04-INTENT-MANIFEST.md`) or `{content, title[, type, mime]}`.
+  - `POST /api/manifests/:id/artifacts` register an artifact. JSON body: `{path}` (absolute path to a regular file inside a folder where COAL is in use, meaning one with its own verified `.coal` marker; anything else is refused, see `docs/04-INTENT-MANIFEST.md`) or `{content, title[, type, mime]}`.
   - `GET /api/artifacts/:hex` serve the body with its stored MIME type and `Content-Security-Policy: sandbox`; `:hex` is the sha256 as 64 lowercase hex characters
   - `POST /api/reindex` returns `{indexed, skipped}`
   - `GET /api/schema` the embedded Intent Manifest schema

@@ -106,7 +106,9 @@ func TestAddArtifactPathConfinement(t *testing.T) {
 		t.Fatalf("outside: %d %s", res.StatusCode, body)
 	}
 
-	// The data dir: config.json directly and through a link in the project.
+	// The data dir sits outside the marked folder, so it is refused with
+	// the same confinement error as any other outside path, including
+	// through a project link, and nothing is stored (#55, #58).
 	cfg := filepath.Join(a.Store.Dir(), "config.json")
 	os.WriteFile(cfg, []byte(`{"skippedHashSalt":"x"}`), 0o600)
 	link := filepath.Join(proj, "cfg.json")
@@ -115,9 +117,8 @@ func TestAddArtifactPathConfinement(t *testing.T) {
 	}
 	for _, p := range []string{cfg, link} {
 		res, body = do(t, srv, "POST", url, `{"path":`+jsonString(p)+`}`)
-		want(t, res, body, 201)
-		if !strings.Contains(string(body), `"skipped":"sensitive location: COAL data dir"`) {
-			t.Errorf("%s: %s", p, body)
+		if res.StatusCode < 400 || !strings.Contains(string(body), "is not inside a folder where COAL is in use; send the content inline, or ask the user to run coal add --artifact from a terminal") {
+			t.Errorf("%s: %d %s", p, res.StatusCode, body)
 		}
 	}
 	if got := bodies(t, a.Store.Dir()); got != n {

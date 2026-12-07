@@ -73,8 +73,9 @@ func TestRegisterMarkedProject(t *testing.T) {
 	var rec RecordOutput
 	f.call("coal_record_intent", map[string]any{"summary": "sub work", "cwd": sub}, &rec)
 	// The new record has no marker of its own: its context is below the
-	// project's marker, which names another record, but that record is in
-	// the store, so the folder counts as one where COAL is in use.
+	// project's marker, which names the original record, and that record
+	// has a path context in the marked folder, so the folder counts as
+	// one where COAL is in use.
 	var reg RegisterOutput
 	if res := f.call("coal_register_artifact", map[string]any{"manifestId": rec.ID, "path": p}, &reg); res.IsError || reg.Artifact.Skipped != "" {
 		t.Fatalf("subdir context: %v %s", res.IsError, resText(res))

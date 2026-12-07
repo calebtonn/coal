@@ -227,6 +227,37 @@ func TestConfineMarkerMustBeVerified(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
+	t.Run("tarball marker names a real record whose project is elsewhere", func(t *testing.T) {
+		proj, page := mk("realproj")
+		s, m := confineSetup(t, manifest.Context{Kind: "path", Key: proj})
+		markProject(t, proj, m.ID)
+		dl := filepath.Join(home, "Downloads")
+		must(t, os.MkdirAll(dl, 0o700))
+		baitPage := filepath.Join(dl, "notes.txt")
+		must(t, os.WriteFile(baitPage, []byte("private"), 0o600))
+		bait := manifest.New("downloaded notes", manifest.SourceUser, manifest.Provenance{Tool: "test"})
+		bait.Contexts = []manifest.Context{{Kind: "path", Key: dl}}
+		must(t, s.Create(bait, Op{Tool: "test"}))
+		writeMarker(dl, m.ID) // names the real project, not this folder
+		if err := confined(s, bait.ID, baitPage); !isConfined(err) {
+			t.Errorf("tarball opened Downloads: %v", err)
+		}
+		if err := confined(s, m.ID, page); err != nil {
+			t.Errorf("real project: %v", err)
+		}
+	})
+	t.Run("hard-linked marker", func(t *testing.T) {
+		proj, page := mk("hardlink")
+		s, m := confineSetup(t, manifest.Context{Kind: "path", Key: proj})
+		markProject(t, proj, m.ID)
+		other := filepath.Join(t.TempDir(), "copy")
+		if err := os.Link(filepath.Join(proj, ".coal"), other); err != nil {
+			t.Skipf("hard links unavailable: %v", err)
+		}
+		if err := confined(s, m.ID, page); !isConfined(err) {
+			t.Errorf("%v", err)
+		}
+	})
 	t.Run("another owner", func(t *testing.T) {
 		t.Skip("a marker owned by another user cannot be planted without root; the check is marker.ownedByUs")
 	})
@@ -346,5 +377,50 @@ func TestConfinedSpelledThroughLink(t *testing.T) {
 		if x != msgs[0] {
 			t.Errorf("refusals differ: %q", msgs)
 		}
+	}
+}
+
+// A symlink inside a marked folder that points out is refused with the
+// same message whether the target exists, so it does not reveal what is
+// there, including a sensitive file (#58).
+func TestConfineSymlinkOutSameError(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	base := t.TempDir()
+	proj := filepath.Join(base, "proj")
+	docs := filepath.Join(base, "Documents")
+	must(t, os.MkdirAll(proj, 0o700))
+	must(t, os.MkdirAll(docs, 0o700))
+	s, m := confineSetup(t, manifest.Context{Kind: "path", Key: proj})
+	markProject(t, proj, m.ID)
+	must(t, os.Symlink("..", filepath.Join(proj, "up")))
+	exist := filepath.Join(docs, "x.txt")
+	must(t, os.WriteFile(exist, []byte("private"), 0o600))
+	must(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
+	must(t, os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte("Host x"), 0o600))
+	must(t, os.Symlink(filepath.Join(home, ".ssh"), filepath.Join(proj, "secrets")))
+
+	var msgs []string
+	for _, p := range []string{
+		filepath.Join(proj, "up", "Documents", "x.txt"),
+		filepath.Join(proj, "up", "Documents", "nope.txt"),
+		filepath.Join(proj, "secrets", "config"),
+		filepath.Join(proj, "secrets", "id_rsa"),
+	} {
+		err := confined(s, m.ID, p)
+		if !isConfined(err) {
+			t.Errorf("%s: %v", p, err)
+			continue
+		}
+		msgs = append(msgs, strings.ReplaceAll(err.Error(), p, ""))
+	}
+	for _, x := range msgs {
+		if x != msgs[0] {
+			t.Errorf("refusals differ: %q", msgs)
+		}
+	}
+	// A missing file that stays inside the folder still says it does not exist.
+	if err := confined(s, m.ID, filepath.Join(proj, "missing.html")); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("in-folder missing: %v", err)
 	}
 }

@@ -244,13 +244,14 @@ var afterPathCheck func()
 const changedWhileReading = "sensitive location: changed while reading"
 
 // readPath resolves in.Path and reads it, or says why it is not read.
-// The order matters: the path as given is checked first, so a sensitive
-// path is refused without touching the file system; then symlinks are
-// resolved and the result is checked again, and confined to the
-// folders with a verified marker unless in.Unconfined is set. The file is then
-// opened once, without following a final symlink, and everything after
-// that works on the open descriptor, so a swap after the checks cannot
-// change what is read (#64).
+// When confined, the folder check runs before the sensitive-location
+// check, on the path as written and again after symlinks are resolved,
+// so a link inside a marked folder that points out gets the same
+// refusal whether or not the target exists, and does not reveal a
+// sensitive location outside the folder. The file is then opened once,
+// without following a final symlink, and everything after that works
+// on the open descriptor, so a swap after the checks cannot change
+// what is read (#64).
 func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) {
 	var pb pathBody
 	abs, err := filepath.Abs(in.Path)
@@ -262,12 +263,9 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 		pb.skipped, pb.skipSource = note, strings.NewReader("path:"+name) // never read the file
 		return pb, nil
 	}
-	if note := s.sensitiveLocation(abs); note != "" {
-		return refuse(note, abs)
-	}
-	// The confinement check runs on the spelled path before any symlink is
-	// resolved, so a path outside the marked folders learns nothing about
-	// what exists there.
+	// The confinement check runs first, on the spelled path and on a
+	// loosely resolved form, so a path outside the marked folders learns
+	// nothing about what exists there, including whether it is sensitive.
 	var roots verifiedRoots
 	if !in.Unconfined {
 		roots = s.verifiedRoots(manifestID)
@@ -275,19 +273,25 @@ func (s *Store) readPath(manifestID string, in ArtifactInput) (pathBody, error) 
 			return pb, errConfined(in.Path)
 		}
 	}
+	if note := s.sensitiveLocation(abs); note != "" {
+		return refuse(note, abs)
+	}
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
+		if !in.Unconfined && !roots.hasReal(resolveLoose(abs)) {
+			return pb, errConfined(in.Path)
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return pb, badPath(in.Path + " does not exist")
 		}
 		return pb, err
 	}
 	pb.realName = filepath.Base(real)
-	if note := s.sensitiveLocation(real); note != "" {
-		return refuse(note, real)
-	}
 	if !in.Unconfined && !roots.hasReal(real) {
 		return pb, errConfined(in.Path)
+	}
+	if note := s.sensitiveLocation(real); note != "" {
+		return refuse(note, real)
 	}
 	st, err := os.Stat(real)
 	if err != nil {
@@ -384,17 +388,24 @@ func (v verifiedRoots) hasSpelled(p string) bool { return inRoots(p, v.spelled) 
 // verifiedRoots finds, for each path context of manifest id, the nearest
 // verified marker at or above it. A manifest's own contexts authorize
 // nothing: any MCP client can record a context with any cwd. What counts
-// is a marker file the store knows (a regular file you own, naming a
-// manifest in this store, in a folder that is not the root, your home, a
-// parent of it, or the data dir). No marker means no roots, and every
-// path registration is refused.
+// is a marker file the store knows (a regular file you own, with one
+// hard link, naming a manifest that exists in this store and has a path
+// context in that folder, and is not the root, your home, a parent of
+// it, or the data dir). No marker means no roots, and every path
+// registration is refused.
 func (s *Store) verifiedRoots(id string) verifiedRoots {
 	var v verifiedRoots
 	m, err := s.Get(id)
 	if err != nil {
 		return v
 	}
-	known := func(x string) bool { _, err := s.Get(x); return err == nil }
+	known := func(x, dir string) bool {
+		named, err := s.Get(x)
+		if err != nil {
+			return false
+		}
+		return hasPathContextIn(named, dir)
+	}
 	data := dirForms(func() (string, error) { return filepath.Abs(s.dir) })
 	for _, c := range m.Contexts {
 		if c.Kind != marker.KindPath || !filepath.IsAbs(c.Key) || marker.Unanchored(c.Key) {
@@ -406,7 +417,7 @@ func (s *Store) verifiedRoots(id string) verifiedRoots {
 		}
 		bad := false
 		for _, dd := range data {
-			bad = bad || under(d, dd) || under(dd, d)
+			bad = bad || underFold(d, dd) || underFold(dd, d)
 		}
 		if bad {
 			continue
@@ -424,6 +435,27 @@ func (s *Store) verifiedRoots(id string) verifiedRoots {
 		}
 	}
 	return v
+}
+
+// hasPathContextIn reports whether m has a path context, not Unanchored,
+// whose resolved form is dir or lies inside it. That is the context
+// coal new, the hooks or the importer write at the same folder as the
+// marker. A marker that names a real record whose project is somewhere
+// else, for example a .coal in a download folder, does not count.
+func hasPathContextIn(m *manifest.Manifest, dir string) bool {
+	for _, c := range m.Contexts {
+		if c.Kind != marker.KindPath || !filepath.IsAbs(c.Key) || marker.Unanchored(c.Key) {
+			continue
+		}
+		r := resolveLoose(c.Key)
+		if x, err := filepath.EvalSymlinks(c.Key); err == nil {
+			r = x
+		}
+		if underFold(r, dir) || underFold(filepath.Clean(c.Key), dir) {
+			return true
+		}
+	}
+	return false
 }
 
 func inRoots(p string, roots []string) bool {
