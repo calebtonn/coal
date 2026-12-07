@@ -6,6 +6,7 @@
 package secrets
 
 import (
+	"bytes"
 	"regexp"
 	"slices"
 	"strings"
@@ -25,6 +26,8 @@ type Rule struct {
 	// accept, when set, decides whether a match counts. m holds the
 	// submatch indexes from FindAllSubmatchIndex.
 	accept func(b []byte, m []int) bool
+	// find, when set, replaces re: it returns the byte ranges to redact.
+	find func(b []byte) [][2]int
 }
 
 // Rules is the ordered rule list. The first rule that matches a body
@@ -32,10 +35,10 @@ type Rule struct {
 var Rules = []Rule{
 	{Name: "sk- key", re: skCandidate, accept: func(b []byte, m []int) bool { return isSKKey(b, m) }},
 	{Name: "Stripe key", re: regexp.MustCompile(`\b[sr]k_(live|test)_[A-Za-z0-9]{16,}|\bpk_live_[A-Za-z0-9]{16,}`)},
-	{Name: "Slack token", re: regexp.MustCompile(`\b(xox[abps]-|xapp-[A-Za-z0-9-]{10,})`)},
-	{Name: "GitHub token", re: regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_)`)},
+	{Name: "Slack token", re: regexp.MustCompile(`\bxox[abprse]-[A-Za-z0-9-]{10,}|\bxapp-[A-Za-z0-9-]{10,}`)},
+	{Name: "GitHub token", re: regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{22,}`)},
 	{Name: "GitLab token", re: regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`)},
-	{Name: "npm token", re: regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}`)},
+	{Name: "npm token", re: regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36,}`)},
 	{Name: "PyPI token", re: regexp.MustCompile(`\bpypi-[A-Za-z0-9_-]{50,}`)},
 	{Name: "AWS access key", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}`)},
 	{Name: "AWS temporary key", re: regexp.MustCompile(`\bASIA[0-9A-Z]{16}`)},
@@ -51,13 +54,16 @@ var Rules = []Rule{
 	}},
 	{Name: "Azure storage key", re: regexp.MustCompile(`(?i)\bAccountKey\s*=\s*([A-Za-z0-9+/]{20,}={0,2})`), group: 1},
 	{Name: "JWT", NotInTests: true, re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{40,}`)},
-	// A netrc line names a machine or login next to the password; a file
-	// named .netrc or _netrc is refused by name. Only the password is
-	// redacted in text.
-	{Name: "netrc password", re: regexp.MustCompile(`(?m)^.*\b(machine|login)\s+\S+.*\bpassword\s+(\S+)`), group: 2},
-	// The key itself runs from the header to the footer, or to the end of
-	// the text when there is no footer, such as a prompt cut short.
-	{Name: "private key", re: regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)`)},
+	// A netrc line starts with "machine <host>" or "default" and carries
+	// the netrc tokens on the same line, so prose that only mentions a
+	// login and a password is left alone. A file named .netrc or _netrc is
+	// refused by name. Only the password is redacted in text.
+	{Name: "netrc password", re: netrcRe, group: 1},
+	// The key itself runs from the header to the footer. With no footer,
+	// such as a prompt cut short, it runs to the next blank line, the end
+	// of a diff hunk or file header, a closing double quote, or the end of
+	// the text, so one cut key does not hide what follows it.
+	{Name: "private key", find: privateKeySpans},
 	{Name: "Bearer token", NotInTests: true, group: 1,
 		re:     regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?bearer\s+([A-Za-z0-9._~+/=-]{16,})`),
 		accept: func(b []byte, m []int) bool { return !placeholder(string(b[m[2]:m[3]])) }},
@@ -67,8 +73,29 @@ var Rules = []Rule{
 			_, pass, _ := strings.Cut(string(b[m[2]:m[3]]), ":")
 			return !placeholder(pass)
 		}},
+	// The AWS secret access key is 40 base64 characters (30 or more are
+	// taken, so a mistyped one is covered) with no prefix of its own, so it
+	// counts only after its name, quoted or not.
+	{Name: "AWS secret key", group: 1,
+		re:     regexp.MustCompile(`(?i)\baws[_-]secret[_-]access[_-]key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{30,}={0,2})`),
+		accept: func(b []byte, m []int) bool { return !placeholder(string(b[m[2]:m[3]])) }},
+	// An unquoted NAME=value with no spaces around the =, as in a .env
+	// file or a command line; code such as password = form.value is not
+	// matched. The
+	// name must be all upper case or all lower case, split on _ or -, with
+	// a secret word as one of its parts. The quoted form is the generic rule.
+	{Name: "env assignment", NotInTests: true, group: 2,
+		re: regexp.MustCompile(`\b([A-Za-z0-9_-]+)=([^\s"'` + "`" + `#=,;)][^\s"'` + "`" + `#,;)]{7,})`),
+		accept: func(b []byte, m []int) bool {
+			v := string(b[m[4]:m[5]])
+			return secretName(string(b[m[2]:m[3]])) && !placeholder(v) && !callRe.MatchString(v)
+		}},
 	{Name: "generic secret", NotInTests: true, group: 1,
-		re: regexp.MustCompile(`(?i)(?:api[_-]?key|secret|token|passwd|password)[\w-]*["']?\s*[:=]\s*["']([^"']{8,})["']`),
+		// The key name ends at the keyword, or at the keyword followed
+		// by _key, -key, _value or -value, so tokenizer: "bert-base" and
+		// secret_sauce = "..." are not credentials. Other identifier
+		// parts may come before it (client_secret, db_password).
+		re: regexp.MustCompile(`(?i)(?:api[_-]?key|secret|token|passwd|password)(?:[_-](?:key|value))?["']?\s*[:=]\s*["']([^"']{8,})["']`),
 		// A value that starts AIza belongs to the Google API key rule,
 		// which leaves low-entropy samples alone, such as the key in a
 		// Firebase config page.
@@ -76,6 +103,48 @@ var Rules = []Rule{
 			v := string(b[m[2]:m[3]])
 			return !strings.HasPrefix(v, "AIza") && !placeholder(v)
 		}},
+}
+
+var (
+	netrcTokens = `(?:[ \t]+(?:login|account|port|macdef)[ \t]+\S+)`
+	netrcRe     = regexp.MustCompile(`(?m)^[ \t]*(?:machine[ \t]+\S+` + netrcTokens + `*|default` + netrcTokens + `+)[ \t]+password[ \t]+(\S+)`)
+
+	pemHeader = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
+	pemFooter = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
+	// pemStop ends a key that has no footer. The newline is not part of
+	// the key.
+	pemStop = regexp.MustCompile(`\r?\n[ \t]*\r?\n|\r?\n(?:@@|diff --git |\+\+\+ |--- |commit [0-9a-f]{7,})|"`)
+)
+
+// privateKeySpans returns the PEM private keys in b.
+func privateKeySpans(b []byte) [][2]int {
+	var out [][2]int
+	pos := 0
+	for pos < len(b) {
+		h := pemHeader.FindIndex(b[pos:])
+		if h == nil {
+			break
+		}
+		start, rest := pos+h[0], pos+h[1]
+		end := len(b)
+		// PGP armor has a blank line between its headers and the key
+		// body, so the blank-line stop starts after it.
+		from := rest
+		if b[rest-1] == '-' && bytes.HasSuffix(b[start:rest], []byte(" BLOCK-----")) {
+			if i := bytes.Index(b[rest:], []byte("\n\n")); i >= 0 {
+				from = rest + i + 2
+			}
+		}
+		if st := pemStop.FindIndex(b[from:]); st != nil {
+			end = from + st[0]
+		}
+		if f := pemFooter.FindIndex(b[rest:end]); f != nil {
+			end = rest + f[1]
+		}
+		out = append(out, [2]int{start, end})
+		pos = end
+	}
+	return out
 }
 
 // skCandidate finds sk- runs; isSKKey decides which are keys. A key is
@@ -123,43 +192,70 @@ func distinct(b []byte) int {
 	return n
 }
 
-// placeholderContains are fragments that make a value an example.
-var placeholderContains = []string{
-	"changeme", "change-me", "change_me", "your", "example", "placeholder", "redacted", "dummy",
-	"replace", "insert", "xxxx", "****", "....",
-}
-
-// placeholderEquals are whole values that are never a credential.
+// placeholderEquals are whole values that are never a credential. The
+// value must equal one of them; a value that merely contains one is real.
 var placeholderEquals = []string{
-	"password", "passwd", "secret", "token", "test", "testing", "user", "pass", "null", "undefined",
-	"none", "empty", "todo", "fixme", "sample", "string", "secret-here", "token-here", "password-here",
+	"changeme", "example", "password", "passwd", "secret", "token", "test", "testing", "user", "pass",
+	"null", "undefined", "none", "empty", "todo", "fixme", "sample", "string",
 }
 
-// placeholder reports whether v looks like a template, an environment
-// reference or an example value rather than a real credential: a
-// variable reference (${X}, $X, {{x}}, <x>, %x%), a known placeholder
-// word, whitespace (prose, not a credential), or fewer than four
-// distinct characters ("xxxxxxxx").
+var placeholderRuns = regexp.MustCompile(`^(?:[xX]{3,}|\*{3,})$`)
+
+// placeholder reports whether v is a template or an example rather than a
+// credential. The list is explicit: <...>, ${...}, {{...}}, a whole value
+// from placeholderEquals, a run of x or *, or text with whitespace, which
+// is prose (a passphrase with spaces is never redacted by the generic
+// rules; that is a documented limit). Surrounding quotes and brackets are
+// ignored. Anything else counts as real.
 func placeholder(v string) bool {
-	if strings.ContainsAny(v, " \t\r\n") || distinct([]byte(v)) < 4 {
+	if strings.ContainsAny(v, " \t\r\n") {
 		return true
 	}
-	if strings.ContainsAny(v[:1], "$<{%@") || strings.Contains(v, "${") || strings.Contains(v, "{{") ||
-		strings.Contains(v, "<") || strings.HasSuffix(v, "%") || strings.HasPrefix(v, "process.env") || strings.HasPrefix(v, "os.environ") {
+	t := strings.Trim(v, "\"'`()[]")
+	switch {
+	case strings.HasPrefix(t, "<") && strings.HasSuffix(t, ">"),
+		strings.HasPrefix(t, "${") && strings.HasSuffix(t, "}"),
+		strings.HasPrefix(t, "{{") && strings.HasSuffix(t, "}}"):
 		return true
 	}
-	l := strings.ToLower(v)
-	for _, w := range placeholderContains {
-		if strings.Contains(l, w) {
+	return placeholderRuns.MatchString(t) || slices.Contains(placeholderEquals, strings.ToLower(t))
+}
+
+// secretName reports whether an assignment name is env style (all upper
+// case or all lower case, digits, _ and -) and has a secret word as one of
+// its parts: password, passwd, secret, token, apikey, api_key, access_key,
+// private_key.
+func secretName(n string) bool {
+	if n != strings.ToUpper(n) && n != strings.ToLower(n) {
+		return false
+	}
+	parts := strings.FieldsFunc(strings.ToLower(n), func(r rune) bool { return r == '_' || r == '-' })
+	for i, p := range parts {
+		switch p {
+		case "password", "passwd", "secret", "token", "apikey":
 			return true
+		case "key":
+			if i > 0 && (parts[i-1] == "api" || parts[i-1] == "access" || parts[i-1] == "private") {
+				return true
+			}
 		}
 	}
-	return slices.Contains(placeholderEquals, l)
+	return false
 }
+
+// callRe matches a value that is code, such as getPassword(user).
+var callRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*\(`)
 
 // spans returns the byte ranges rule r redacts in b.
 func (r *Rule) spans(b []byte, first bool) [][2]int {
 	var out [][2]int
+	if r.find != nil {
+		out = r.find(b)
+		if first && len(out) > 1 {
+			out = out[:1]
+		}
+		return out
+	}
 	for _, m := range r.re.FindAllSubmatchIndex(b, -1) {
 		if r.accept != nil && !r.accept(b, m) {
 			continue
@@ -206,7 +302,7 @@ func RedactText(s string) (string, []string) {
 	var fired []string
 	for i := range Rules {
 		r := &Rules[i]
-		sp := r.spans([]byte(s), false)
+		sp := keepOutsideMarkers(s, r.spans([]byte(s), false))
 		if len(sp) == 0 {
 			continue
 		}
@@ -225,6 +321,29 @@ func RedactText(s string) (string, []string) {
 		fired = append(fired, r.Name)
 	}
 	return s, fired
+}
+
+// keepOutsideMarkers drops the spans that cut into an existing redaction
+// marker: one that starts or ends inside it, or sits wholly inside it. A
+// span that swallows a whole marker stays, because the bigger marker
+// replaces it. No rule can then match its own marker, and a marker is
+// never inserted inside another, so RedactText is idempotent.
+func keepOutsideMarkers(s string, sp [][2]int) [][2]int {
+	if len(sp) == 0 || !strings.Contains(s, "[redacted: ") {
+		return sp
+	}
+	marks := markerRe.FindAllStringIndex(s, -1)
+	var out [][2]int
+next:
+	for _, x := range sp {
+		for _, m := range marks {
+			if x[0] < m[1] && m[0] < x[1] && (x[0] > m[0] || m[1] > x[1]) {
+				continue next
+			}
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 // Redact is RedactText without the rule list.

@@ -19,7 +19,12 @@ import (
 
 // schemaVersion changes whenever the tables below change. A mismatch
 // drops and recreates everything, since the index is derived.
-const schemaVersion = "2"
+//
+// Version 3 is the first whose rows were all built from redacted
+// manifests (ADR-023). An index at an older version may hold credentials,
+// so the app does not migrate it in place: it builds a new file and
+// renames it over the old one (see NeedsUpgrade and the app package).
+const schemaVersion = "3"
 
 const schema = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -39,10 +44,22 @@ type Index struct {
 
 // Open opens or creates the index at path.
 func Open(path string) (*Index, error) {
+	// The index holds manifest text: create it 0600 (SQLite gives its -wal
+	// and -shm files the same mode) and tighten an older, wider one.
+	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600); err == nil {
+		f.Chmod(0o600)
+		f.Close()
+	}
+	for _, sfx := range Sidecars {
+		os.Chmod(path+sfx, 0o600)
+	}
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// Deleted rows are overwritten with zeros, so a removed or replaced
+	// row does not linger in a free page.
+	q.Add("_pragma", "secure_delete(ON)")
 	q.Set("_txlock", "immediate")
 	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
 	if err != nil {
@@ -81,6 +98,77 @@ func (ix *Index) migrate() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// NeedsUpgrade reports whether the index at path exists and was written at
+// a schema version other than the current one. A file that is missing or
+// not a database at all (IsCorrupt) is not an upgrade: Open creates or
+// sets it aside as before.
+func NeedsUpgrade(path string) bool {
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	var v string
+	err = db.QueryRow(`SELECT value FROM meta WHERE key = 'schema'`).Scan(&v)
+	switch {
+	case err == nil:
+		return v != schemaVersion
+	case IsCorrupt(err):
+		return false
+	default:
+		return true // no meta table or row: an index from before versions
+	}
+}
+
+// OpenNew creates a new index file at path with mode 0600, which SQLite
+// copies to the -wal and -shm files it makes, and opens it. The path must
+// not exist.
+func OpenNew(path string) (*Index, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	return Open(path)
+}
+
+// Checkpoint folds the write-ahead log into the main file and empties it.
+func (ix *Index) Checkpoint() error {
+	_, err := ix.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
+}
+
+// Sidecars are the files SQLite keeps next to an index file. They belong
+// to that file and are removed with it.
+var Sidecars = []string{"-wal", "-shm", "-journal"}
+
+// Scrub overwrites the file at path with zeros, in place and best effort,
+// so the bytes of a replaced index do not stay in a file another process
+// still has open or in blocks the filesystem keeps. It does not remove the
+// file.
+func Scrub(path string) {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return
+	}
+	zero := make([]byte, 64<<10)
+	for off := int64(0); off < st.Size(); off += int64(len(zero)) {
+		n := min(int64(len(zero)), st.Size()-off)
+		if _, err := f.WriteAt(zero[:n], off); err != nil {
+			return
+		}
+	}
+	f.Sync()
 }
 
 // IsCorrupt reports whether err from Open means the file is not a usable

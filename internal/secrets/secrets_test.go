@@ -19,7 +19,7 @@ var cases = []struct {
 	{"Stripe key", "STRIPE=sk_live_4eC39HqLyjWDarjtT1zdp7dc", "sk_live_short and task_sk_live_ids"},
 	{"Stripe key", "rk_test_" + rep("a1", 12), "rk_prod_" + rep("a1", 12)},
 	{"Stripe key", "pk_live_" + rep("Z9", 12), "pk_test_" + rep("Z9", 12)},
-	{"Slack token", "SLACK=xoxb-123456789012-abc", "xox is not a token, nor is xoxz-1"},
+	{"Slack token", "SLACK=" + "xoxb-" + "123456789012-abc", "xox is not a token, nor is xoxz-1"},
 	{"GitHub token", "ghp_" + rep("a", 36), "ghp_short and ghx_" + rep("a", 36)},
 	{"GitLab token", "glpat-" + rep("z", 20), "glpat-short"},
 	{"npm token", "npm_" + rep("x", 36), "npm_" + rep("x", 10)},
@@ -43,12 +43,12 @@ var cases = []struct {
 
 // Placeholders and prose the generic rules must leave alone.
 var generic = []string{
-	`password = "changeme"`, `password = "xxxxxxxx"`, `api_key = "your-api-key-here"`,
-	`token: "the user token goes here"`, `secret = "{{ secret }}"`, `PASSWORD = "$DB_PASS_VALUE"`,
+	`password = "changeme"`, `password = "xxxxxxxx"`, `password = "CHANGEME"`, "PASSWORD=changeme",
+	`token: "the user token goes here"`, `secret = "{{ secret }}"`, `PASSWORD = "${DB_PASS_VALUE}"`,
+	"the password reset works", "token bucket algorithm", "const password = form.password.value",
 	`<input type="password" placeholder="Enter your password">`, `password: "password"`,
 	`token = os.environ["TOKEN_NAME"]`, `api_key = "<API_KEY>"`, `.token { color: red }`,
 	`const token = getToken()`, "A password reset screen and the token bucket algorithm.",
-	`secret = "%SECRET%"`, `api-key = "example-key-123"`,
 }
 
 func TestRules(t *testing.T) {

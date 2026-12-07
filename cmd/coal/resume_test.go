@@ -35,6 +35,41 @@ func stubExit(t *testing.T) *int {
 	return &code
 }
 
+// TestResumeSymlinkedProject covers a project path that goes through a
+// symlink, as /var does on macOS (#31): the stored key is the symlinked
+// path and the working directory the real one, and the reverse.
+func TestResumeSymlinkedProject(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	real := filepath.Join(base, "real")
+	must(t, os.Mkdir(real, 0o700))
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	code := stubExit(t)
+	for name, c := range map[string]struct{ key, cwd string }{
+		"key via symlink, cwd real": {link, real},
+		"key real, cwd via symlink": {real, link},
+	} {
+		home := t.TempDir()
+		a := openTestApp(t, home)
+		m := manifest.New("Household budget tracker", manifest.SourceUser, manifest.Provenance{Tool: "test"})
+		m.Contexts = []manifest.Context{{Kind: marker.KindPath, Key: c.key}}
+		m.State.NextStep = "Add CSV export"
+		must(t, a.Create(m, testOp))
+		a.Close()
+
+		t.Chdir(c.cwd)
+		*code = -1
+		out, err := runCoal(home, "", "resume", "--print")
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		if err != nil || *code != -1 || len(lines) != 2 || !strings.Contains(lines[1], "Add CSV export") {
+			t.Errorf("%s: code %d err %v out %q", name, *code, err, out)
+		}
+	}
+}
+
 func TestResumePrompt(t *testing.T) {
 	_, _, m := resumeFixture(t, "Add CSV export.", "Which currency?", "Monthly or weekly totals")
 	got := resumePrompt(m)

@@ -5,6 +5,8 @@
 package app
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,6 +41,23 @@ func Open(home string, opts ...store.Option) (*App, error) {
 		}
 	}
 	path := filepath.Join(s.Dir(), "index.db")
+	if err := upgradeIndex(s, path); err != nil {
+		// Do not fall back to migrating the old index in place: dropping its
+		// rows leaves the old text in the file's free pages. Set it aside
+		// (renamed, not deleted) and let a fresh index be built below.
+		s.Log("index: upgrade failed: %v", err)
+		if index.NeedsUpgrade(path) {
+			// Zero it first, so the file set aside holds no old text.
+			for _, sfx := range append([]string{""}, index.Sidecars...) {
+				index.Scrub(path + sfx)
+			}
+			moved, merr := index.SetAside(path)
+			if merr != nil {
+				return nil, errors.Join(err, merr)
+			}
+			s.Log("index: moved the old index %v aside; it may hold old text, delete it once checked", moved)
+		}
+	}
 	ix, err := index.Open(path)
 	if err != nil && index.IsCorrupt(err) {
 		moved, merr := index.SetAside(path)
@@ -57,6 +76,83 @@ func Open(home string, opts ...store.Option) (*App, error) {
 		return nil, err
 	}
 	return a, nil
+}
+
+// upgradeIndex replaces an index.db written at an older schema version.
+// Before ADR-023 the index held manifest text unredacted, and SQLite does
+// not erase dropped pages, so the old file is not reused. Under the
+// exclusive index lock it builds a new file (index.db.rebuild-<rand>, mode
+// 0600) from Store.List, which redacts on read; closes it with its log
+// folded in; zeroes the old file and its -wal, -shm and -journal files;
+// renames the new file over index.db; and removes the old sidecars, which
+// belong to the old file.
+//
+// The lock holds back every COAL process that writes through the app. A
+// process that already had the old index open keeps its handle on the
+// replaced file: it may serve its old rows and its writes are lost until
+// it restarts or the next reindex. Zeroing the old file makes such a
+// process fail with a database error instead of serving the old text.
+func upgradeIndex(s *store.Store, path string) error {
+	if !index.NeedsUpgrade(path) {
+		return nil
+	}
+	a := &App{Store: s}
+	unlock, err := a.indexLock(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if !index.NeedsUpgrade(path) { // another process upgraded it
+		return nil
+	}
+	var rnd [6]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	tmp := path + ".rebuild-" + hex.EncodeToString(rnd[:])
+	cleanup := func() {
+		for _, sfx := range append([]string{""}, index.Sidecars...) {
+			os.Remove(tmp + sfx)
+		}
+	}
+	nx, err := index.OpenNew(tmp)
+	if err != nil {
+		cleanup()
+		return err
+	}
+	ms, errs := s.List()
+	for _, e := range errs {
+		s.Log("reindex: skipped: %v", e)
+	}
+	err = nx.Rebuild(ms)
+	if err == nil {
+		err = nx.Checkpoint()
+	}
+	if cerr := nx.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		cleanup()
+		return err
+	}
+	// Close removes the new file's own -wal and -shm; make sure.
+	for _, sfx := range index.Sidecars {
+		os.Remove(tmp + sfx)
+	}
+	for _, sfx := range append([]string{""}, index.Sidecars...) {
+		index.Scrub(path + sfx)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		cleanup()
+		return err
+	}
+	for _, sfx := range index.Sidecars {
+		if err := os.Remove(path + sfx); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	s.Log("index: rebuilt into a new file for schema upgrade: %d manifests", len(ms))
+	return nil
 }
 
 // indexLock takes a flock on <home>/.index.lock: exclusive for a rebuild,

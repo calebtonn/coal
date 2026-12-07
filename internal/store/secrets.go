@@ -32,6 +32,24 @@ var deniedNames = []string{
 	"service-account*.json", "*.mobileconfig",
 }
 
+// exemptNames are names that match *token* or *secret* by accident:
+// tokenizers, design tokens, Secret Santa. An exemption applies only to
+// the pattern it is listed under, so tokenizer-secret.txt is still
+// skipped by *secret*. The body is still scanned.
+var exemptNames = map[string][]string{
+	"*token*":  {"tokenizer*", "tokens.css", "design-tokens*", "*design_tokens*"},
+	"*secret*": {"secret-santa*"},
+}
+
+func nameExempt(pat, name string) bool {
+	for _, e := range exemptNames[pat] {
+		if ok, _ := path.Match(e, name); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // sensitiveDirs, under the home directory, and sensitiveRoots are never
 // read at all: everything below them is skipped.
 var (
@@ -80,6 +98,9 @@ func secretRule(in ArtifactInput, body []byte, names ...string) string {
 	for _, n := range names {
 		for _, pat := range deniedNames {
 			if ok, _ := path.Match(pat, strings.ToLower(n)); ok {
+				if nameExempt(pat, strings.ToLower(n)) {
+					continue
+				}
 				return "possible secret: file name matches " + pat
 			}
 		}

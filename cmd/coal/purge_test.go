@@ -52,7 +52,10 @@ func TestPurge(t *testing.T) {
 	body := a.Store.ArtifactPath(hash)
 	tmpCopy := filepath.Join(home, "tmp", hexHash[:8]+"-budget.html")
 	must(t, os.MkdirAll(filepath.Dir(tmpCopy), 0o700))
-	must(t, os.WriteFile(tmpCopy, []byte("copy"), 0o600))
+	must(t, os.WriteFile(tmpCopy, []byte("<p>token sk-ish</p>"), 0o600))
+	// Another body's copy that shares the 8-digit prefix is not this body's.
+	otherCopy := filepath.Join(home, "tmp", hexHash[:8]+"-other.html")
+	must(t, os.WriteFile(otherCopy, []byte("<p>some other page</p>"), 0o600))
 	a.Close()
 
 	out, err := runCoal(home, "no\n", "purge", hash)
@@ -69,6 +72,9 @@ func TestPurge(t *testing.T) {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Errorf("%s still exists", p)
 		}
+	}
+	if _, err := os.Stat(otherCopy); err != nil {
+		t.Errorf("an unrelated copy with the same prefix was removed: %v", err)
 	}
 	a = openTestApp(t, home)
 	got1, err := a.Get(m1.ID) // Get validates, so the marked manifest is still valid

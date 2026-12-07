@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -35,9 +37,11 @@ func purgeRefs(ms []*manifest.Manifest, hash string) []purgeRef {
 	var refs []purgeRef
 	for _, m := range ms {
 		for _, art := range m.Artifacts {
-			r := purgeRef{id: m.ID, summary: m.Intent.Summary, title: art.Title, latest: art.Hash == hash}
+			r := purgeRef{id: m.ID, summary: m.Intent.Summary, title: art.Title, latest: art.Hash == hash && art.Skipped == ""}
 			for i, v := range art.Versions {
-				if v.Hash == hash {
+				// A version with skipped set has no stored body and a blind
+				// hash already; purge leaves it and its note alone.
+				if v.Hash == hash && v.Skipped == "" {
 					r.versions = append(r.versions, i+1)
 				}
 			}
@@ -60,11 +64,11 @@ func markPurged(m *manifest.Manifest, hash, blind string) bool {
 	for i := range m.Artifacts {
 		art := &m.Artifacts[i]
 		for j := range art.Versions {
-			if v := &art.Versions[j]; v.Hash == hash {
+			if v := &art.Versions[j]; v.Hash == hash && v.Skipped == "" {
 				v.Hash, v.Skipped, changed = blind, purgedReason, true
 			}
 		}
-		if art.Hash == hash {
+		if art.Hash == hash && art.Skipped == "" {
 			art.Hash, art.Skipped, changed = blind, purgedReason, true
 		}
 	}
@@ -73,7 +77,9 @@ func markPurged(m *manifest.Manifest, hash, blind string) bool {
 
 // purgeHelp is the long help of coal purge, which also lists what purge
 // leaves alone.
-const purgeHelp = `Remove artifacts/<hex> and any open copy of it, and mark every artifact version that
+const purgeHelp = `Remove artifacts/<hex> and any open copy of it (open copies are found by the first 8 hex
+digits of the hash in the name and removed only when their content hashes to the full
+hash, so a copy edited in a viewer stays), and mark every artifact version that
 used it as skipped: "purged". Each such version's hash is replaced by the salted blind
 hash of the body (HMAC-SHA256 with the data directory's salt), the same value a body
 skipped at registration gets, so the manifest keeps no plain SHA-256 of the secret.
@@ -91,6 +97,29 @@ Purge does not remove:
     hash, and purge never rewrites history. To scrub it, run git filter-repo yourself;
     docs/04-INTENT-MANIFEST.md has the recipe.
   - copies of the body outside the data directory, such as one a tool saved elsewhere`
+
+// openCopiesOf returns the coal open copies of the body with the given
+// hash. A copy's name carries only the first 8 hex digits of the hash, so
+// a name match is a candidate and the file's content decides: only a
+// regular file whose SHA-256 is the full hash counts. A copy another body
+// shares a prefix with, or one edited in a viewer, is left alone.
+func openCopiesOf(home, hexHash string) []string {
+	cands, _ := filepath.Glob(filepath.Join(home, "tmp", hexHash[:8]+"-*"))
+	var out []string
+	for _, c := range cands {
+		if st, err := os.Lstat(c); err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(c)
+		if err != nil {
+			continue
+		}
+		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) == hexHash {
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 func purgeCmd() *cobra.Command {
 	var yes, force bool
@@ -119,7 +148,9 @@ func purgeCmd() *cobra.Command {
 			for _, e := range listErrs {
 				name := "manifests/"
 				if re, ok := errors.AsType[*store.ReadError](e); ok {
-					name = "manifests/" + re.File
+					if re.File != "manifests" { // the directory itself
+						name = "manifests/" + re.File
+					}
 				}
 				unreadable = append(unreadable, name)
 			}
@@ -129,7 +160,7 @@ func purgeCmd() *cobra.Command {
 			}
 			refs := purgeRefs(ms, hash)
 			body := a.Store.ArtifactPath(hash)
-			copies, _ := filepath.Glob(filepath.Join(a.Store.Dir(), "tmp", hexHash[:8]+"-*"))
+			copies := openCopiesOf(a.Store.Dir(), hexHash)
 			st, statErr := os.Stat(body)
 			if statErr != nil && len(refs) == 0 && len(copies) == 0 {
 				// A purged hash is no longer in any manifest, so a second purge

@@ -213,7 +213,11 @@ func (s *Store) read(id string) (*manifest.Manifest, error) {
 // write sets rev and updatedAt, validates, and writes; the caller holds the lock.
 func (s *Store) write(m *manifest.Manifest, rev int) error {
 	m.Rev, m.UpdatedAt = rev, manifest.Now()
-	RedactManifest(m) // every writer passes here: fold, MCP, CLI, daemon, summarizer, importer
+	// Every writer passes here: fold, MCP, CLI, daemon, summarizer, importer.
+	// The log names the rules, never the text.
+	if rules := RedactManifestRules(m); len(rules) > 0 {
+		s.Log("redacted manifest %s: %s", m.ID, strings.Join(rules, ", "))
+	}
 	data, err := m.Marshal()
 	if err != nil {
 		return err

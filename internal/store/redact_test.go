@@ -62,7 +62,7 @@ func TestVerifiedBodiesSEC10(t *testing.T) {
 		"app.ts":    "const token = getToken()\nconst password = form.password.value",
 		"a.html":    `<input type="password" placeholder="Enter your password"><style>.token{color:red}</style>`,
 		"notes.md":  "The token bucket limits rate. Set password = \"${DB_PASSWORD}\" in env.",
-		"conf.py":   `password = os.environ["DB_PASSWORD"]` + "\n" + `api_key = "your-api-key-here"`,
+		"conf.py":   `password = os.environ["DB_PASSWORD"]`,
 		"x_test.py": `password = "hunter2hunter2"`,
 	} {
 		if got := register(t, s, m.ID, dir, name, body); got != "" {

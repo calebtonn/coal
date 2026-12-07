@@ -24,7 +24,7 @@ It runs on your machine. The record is a folder of JSON files you can read with 
 
 ## Status
 
-Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23 and #25 are fixed. Five Phase 1 gate bugs remain: #21, #24, #27, #28 and #31, the last found on 2026-11-08 after that run; two Go test packages fail on macOS (#24, #31). #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
+Pre-alpha, and being built in the open. There is no release and no install path yet; `coal` is built from source with `make build`, which needs Go 1.27 and git and puts the binary at `.sandbox/bin/coal`. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23 and #25 are fixed, and a tenth, #31, was found on 2026-11-08 after that run and is also fixed. Four Phase 1 gate bugs remain: #21, #24, #27 and #28; one Go test package fails on macOS (#24). #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 ## Build it
 
@@ -32,7 +32,7 @@ You need Go 1.27 and git. The demo scripts also need `jq`, `curl` and `python3`;
 
 ```
 make build                              # builds .sandbox/bin/coal
-make test                               # two packages fail on macOS today (#24, #31)
+make test                               # one package fails on macOS today (#24)
 SKIP_BUILD=1 make demo                   # the five definition-of-done steps in a fresh .sandbox/demo-*/
 SKIP_BUILD=1 DEMO_SKIP_UI=1 make demo   # the same, with the built-UI check (5b) recorded as SKIP (#26)
 make check                              # gofmt, vet, the drift tests and the site build; run it before a PR
@@ -161,6 +161,10 @@ Done when: at the retro after a month of use, most work on the home budget and o
 - Files are the truth. Manifests are plain JSON. SQLite is an index that can be deleted and rebuilt.
 - The schema is the product. The daemon is one implementation of it.
 - Rules about attention, interruption and routing belong to the user and are readable by the user.
+
+## Secrets
+
+COAL keeps a record of what you made, and people paste keys into prompts. So before COAL stores any text you or a model wrote, it looks for known credential shapes, such as API keys, tokens, private keys and `password=...` lines, and replaces each one with `[redacted: <kind>]`. Files that look like they hold a secret are not copied into `~/.coal/artifacts/`. This is pattern matching: a secret with no recognizable shape, or one inside a longer passphrase, can get through, and history written before this behavior stays in the data directory's `.git` until you scrub it. `coal purge <hash>` removes a stored file that holds a secret. The details, the limits and the scrub recipe are in [docs/04-INTENT-MANIFEST.md](docs/04-INTENT-MANIFEST.md#secrets-and-redaction).
 
 ## License
 

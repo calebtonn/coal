@@ -2,6 +2,9 @@ package store
 
 import (
 	"reflect"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/calebtonn/coal/internal/manifest"
 	"github.com/calebtonn/coal/internal/secrets"
@@ -15,16 +18,26 @@ const maxSummary = 200
 // are the ones a person or a model writes prose into: intent.summary,
 // intent.goal, intent.tags, state.summary, state.nextStep,
 // state.openQuestions, context labels and artifact titles. Identifiers
-// (ids, hashes, uris, paths, timestamps, enums, provenance) are never
-// touched. The store calls it on every write and every read, so a
+// (ids, hashes, paths, timestamps, enums, provenance) are never touched,
+// except that the userinfo of a URI in artifacts[].uri or a context key
+// is stripped (StripURIUserinfo). The store calls it on every write and every read, so a
 // manifest written before the redactor existed never reaches the index,
 // the CLI, the MCP server or a resume line with its secret.
-func RedactManifest(m *manifest.Manifest) bool {
+func RedactManifest(m *manifest.Manifest) bool { return len(RedactManifestRules(m)) > 0 }
+
+// RedactManifestRules is RedactManifest, and returns the names of the rules
+// that fired, sorted, once each; nil when nothing changed. It never logs,
+// so reads can call it. The matched text is not returned.
+func RedactManifestRules(m *manifest.Manifest) []string {
+	firedSet := map[string]bool{}
 	// text redacts one field in place and reports whether it changed.
 	text := func(s *string) bool {
 		r, fired := secrets.RedactText(*s)
 		if len(fired) == 0 {
 			return false
+		}
+		for _, n := range fired {
+			firedSet[n] = true
 		}
 		*s = r
 		return true
@@ -40,11 +53,23 @@ func RedactManifest(m *manifest.Manifest) bool {
 	for i := range m.State.OpenQuestions {
 		changed = text(&m.State.OpenQuestions[i]) || changed
 	}
+	// uri strips the credentials from a URI, so a URL with user:token@
+	// is stored without them.
+	uri := func(s *string) bool {
+		if r := StripURIUserinfo(*s); r != *s {
+			firedSet["URI credentials"] = true
+			*s = r
+			return true
+		}
+		return false
+	}
 	for i := range m.Contexts {
 		changed = text(&m.Contexts[i].Label) || changed
+		changed = uri(&m.Contexts[i].Key) || changed
 	}
 	for i := range m.Artifacts {
 		changed = text(&m.Artifacts[i].Title) || changed
+		changed = uri(&m.Artifacts[i].URI) || changed
 	}
 	tags := false
 	for i := range m.Intent.Tags {
@@ -62,7 +87,37 @@ func RedactManifest(m *manifest.Manifest) bool {
 		}
 		m.Intent.Tags = out
 	}
-	return changed || tags
+	if len(firedSet) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(firedSet))
+	for n := range firedSet {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// uriUserinfo matches the scheme and userinfo of a URI such as
+// https://user:pass@host/.
+var uriUserinfo = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#@\s]+)@`)
+
+// StripURIUserinfo removes credentials from the userinfo of a URI and
+// leaves the rest: user:pass@host becomes host. A userinfo with a password
+// is removed whole; a bare user name is kept unless it is itself a
+// credential (https://ghp_...@github.com). A string that is not a URI with
+// userinfo comes back unchanged. The artifact uri is part of the artifact's
+// identity (ADR-019), so CanonicalURI applies this too, and a credential
+// never makes two artifacts differ.
+func StripURIUserinfo(raw string) string {
+	m := uriUserinfo.FindStringSubmatch(raw)
+	if m == nil {
+		return raw
+	}
+	if strings.Contains(m[2], ":") || secrets.Redact(m[2]) != m[2] {
+		return m[1] + raw[len(m[0]):]
+	}
+	return raw
 }
 
 // redactStrings redacts every string reachable from v in place: struct

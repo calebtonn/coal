@@ -43,7 +43,7 @@ func TestTokenRules(t *testing.T) {
 		"npm token":      "//registry.npmjs.org/:_authToken=npm_" + r("x", 36),
 		"PyPI token":     "password = pypi-" + r("A", 60),
 		"GitLab token":   "glpat-" + r("z", 20),
-		"Slack token":    "SLACK_APP=xapp-1-A0123456789-abcdef",
+		"Slack token":    "SLACK_APP=" + "xapp-" + "1-A0123456789-abcdef",
 		"JWT":            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0." + r("s", 43),
 		"netrc password": "machine example.com login me password hunter2-secret\n",
 	} {

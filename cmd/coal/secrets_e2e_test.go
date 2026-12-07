@@ -221,3 +221,25 @@ func TestLegacyManifestNeverShowsItsSecret(t *testing.T) {
 		noSecrets(t, "index.db", string(b))
 	}
 }
+
+// A Slack token in --intent is stored whole-redacted: the manifest on disk
+// holds no piece of it (the Security review's H1 repro).
+func TestAddIntentRedactsWholeSlackToken(t *testing.T) {
+	home := t.TempDir()
+	out := coal(t, home, "add", "--intent", "Wire up Slack with "+"xoxp-"+"1111-2222-SECRETvalue99 for the budget bot")
+	id := strings.TrimSpace(strings.Fields(out)[0])
+	raw, err := os.ReadFile(filepath.Join(home, "manifests", id+".json"))
+	must(t, err)
+	for _, piece := range []string{"xoxp", "1111-2222", "SECRETvalue99", "SECRET", "value99", "2222-SE"} {
+		if strings.Contains(string(raw), piece) {
+			t.Errorf("manifest holds %q:\n%s", piece, raw)
+		}
+	}
+	if !strings.Contains(string(raw), "[redacted: Slack token]") || !strings.Contains(string(raw), "for the budget bot") {
+		t.Errorf("manifest:\n%s", raw)
+	}
+	idx, _ := os.ReadFile(filepath.Join(home, "index.db"))
+	if strings.Contains(string(idx), "SECRETvalue99") {
+		t.Error("index.db holds the token")
+	}
+}
