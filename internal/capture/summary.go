@@ -101,6 +101,21 @@ func PickSummary(prompt string) (string, bool) {
 	return trimWords(pick, MaxSummary), true
 }
 
+// IsRealPrompt reports whether prompt is words the user typed: not empty,
+// not a slash command and not injected wrapper text (#21).
+func IsRealPrompt(prompt string) bool {
+	text := strings.TrimSpace(pastedBlock.ReplaceAllString(prompt, ""))
+	return text != "" && !strings.HasPrefix(text, "/") && !IsWrapper(text)
+}
+
+// IsContinuation reports whether prompt is a reply that says "carry on"
+// and nothing else, such as "continue" or "yes please go ahead". A new
+// request, a slash command and injected text are not (#21).
+func IsContinuation(prompt string) bool {
+	text := strings.TrimSpace(pastedBlock.ReplaceAllString(prompt, ""))
+	return IsRealPrompt(prompt) && isStopPhrase(text)
+}
+
 // isStopPhrase reports whether text, ignoring case and punctuation, is
 // on the stop list or made only of filler words.
 func isStopPhrase(text string) bool {
