@@ -65,11 +65,14 @@ func Open(home string, opts ...store.Option) (*App, error) {
 		// them aside (SetAside zeroes again; a symlink or hard link is never
 		// written through).
 		scrubFiles(s, path, true)
-		moved, merr := index.SetAside(path)
+		moved, unzeroed, merr := index.SetAsideReport(path)
 		if merr != nil {
 			return nil, errors.Join(err, merr)
 		}
 		s.Log("index: %v; moved %v aside and starting a fresh index", err, moved)
+		if len(unzeroed) > 0 {
+			s.Log("index: %v could not be zeroed (a link to another file) and may still hold old text", unzeroed)
+		}
 		ix, err = index.Open(path)
 	}
 	if err != nil {
@@ -106,11 +109,14 @@ func setAsideOld(s *store.Store, path string, cause error) error {
 		return nil
 	}
 	scrubFiles(s, path, true)
-	moved, merr := index.SetAside(path)
+	moved, unzeroed, merr := index.SetAsideReport(path)
 	if merr != nil {
 		return fmt.Errorf("the old search index %s could not be set aside (%v); move it away and run coal again: %w", path, merr, cause)
 	}
 	s.Log("index: the old search index was set aside as %v and is being rebuilt from your manifests; nothing is lost, and the set-aside files can be deleted", moved)
+	if len(unzeroed) > 0 {
+		s.Log("index: %v could not be zeroed (a link to another file) and may still hold old text", unzeroed)
+	}
 	return nil
 }
 
@@ -180,8 +186,11 @@ func upgradeIndex(s *store.Store, path string) error {
 		cleanup()
 		return err
 	}
-	// These sidecars belong to the replaced file. Remove a symlink itself, or
-	// a plain single-link file after zeroing it; skip anything else.
+	// These sidecars belong to the replaced file and must not stay next to
+	// the new one, or SQLite would replay them into it. Remove a symlink
+	// itself, zero and remove a plain single-link file, and move anything
+	// else (a hard link) away from the index.db name without writing to it.
+	stamp := index.Stamp()
 	for _, sfx := range index.Sidecars {
 		p := path + sfx
 		st, err := os.Lstat(p)
@@ -200,7 +209,12 @@ func upgradeIndex(s *store.Store, path string) error {
 		}
 		sys, ok := st.Sys().(*syscall.Stat_t)
 		if !st.Mode().IsRegular() || !ok || uint64(sys.Nlink) != 1 {
-			s.Log("index: not removing %s: not a plain single-link file; move it aside, or SQLite may use it as a sidecar of the new index", p)
+			dst, err := index.MoveAside(path, sfx, stamp)
+			if err != nil {
+				s.Log("index: could not move %s away (%v); it may hold old text and SQLite may use it with the new index. Move it aside yourself", p, err)
+			} else {
+				s.Log("index: %s is not a plain single-link file (a hard link?). It was moved to %s and was not zeroed; it may still hold old text", p, dst)
+			}
 			continue
 		}
 		if r := index.Scrub(p); r != "" {

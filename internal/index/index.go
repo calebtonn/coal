@@ -370,28 +370,63 @@ func IsCorrupt(err error) bool {
 	return code == 11 || code == 26
 }
 
+// Stamp returns the time stamp used in index.db.broken.<stamp> names.
+func Stamp() string { return time.Now().UTC().Format("20060102T150405Z") }
+
+// MoveAside renames path+sfx to <path>.broken.<stamp><sfx>, adding -N before
+// sfx when that name exists, so nothing is overwritten. The file keeps its
+// content, and a symlink is moved as a link, never followed. After the move
+// SQLite no longer sees it as a sidecar of path. It returns the new name.
+func MoveAside(path, sfx, stamp string) (string, error) {
+	dst := path + ".broken." + stamp + sfx
+	for n := 1; ; n++ {
+		if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		dst = fmt.Sprintf("%s.broken.%s-%d%s", path, stamp, n, sfx)
+		if n > 1000 {
+			return "", fmt.Errorf("no free name for %s", path+sfx)
+		}
+	}
+	if err := os.Rename(path+sfx, dst); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
 // SetAside overwrites path and its -wal, -shm and -journal files with zeros
-// (see Scrub) and renames them to
-// <name>.broken.<stamp>, so a fresh index can be created in its place.
-// Nothing is deleted. It returns the new names.
+// (see Scrub) and renames them to <name>.broken.<stamp>, so a fresh index can
+// be created in its place. Nothing is deleted. It returns the new names. A
+// symlink or hard-linked file cannot be zeroed (that would change the other
+// link's content); it is still renamed, so no old sidecar stays next to the
+// new index.db. SetAsideReport also returns the moved files that were not
+// zeroed.
 func SetAside(path string) ([]string, error) {
-	stamp := time.Now().UTC().Format("20060102T150405Z")
-	var moved []string
-	for _, sfx := range []string{"", "-wal", "-shm", "-journal"} {
-		// Zero the file before it is renamed, so the set-aside copy holds no
-		// old text. Scrub skips a symlink or hard-linked file; the rename
-		// then moves the link itself and never follows it.
-		Scrub(path + sfx)
-		dst := path + ".broken." + stamp + sfx
-		err := os.Rename(path+sfx, dst)
+	moved, _, err := SetAsideReport(path)
+	return moved, err
+}
+
+// SetAsideReport is SetAside that also returns the moved names that were not
+// zeroed and may still hold old text.
+func SetAsideReport(path string) (moved, unzeroed []string, err error) {
+	stamp := Stamp()
+	for _, sfx := range append([]string{""}, Sidecars...) {
+		skipped := Scrub(path + sfx)
+		if _, serr := os.Lstat(path + sfx); serr != nil {
+			continue
+		}
+		dst, err := MoveAside(path, sfx, stamp)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
-			return moved, err
+			return moved, unzeroed, err
 		}
 		moved = append(moved, dst)
+		if skipped != "" {
+			unzeroed = append(unzeroed, dst)
+		}
 	}
-	return moved, nil
+	return moved, unzeroed, nil
 }
 
 // Close closes the database.
