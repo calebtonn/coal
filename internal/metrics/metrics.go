@@ -112,10 +112,19 @@ func Summarize(home string, since time.Time) (Summary, error) {
 // Ratio is a count over a total; Total 0 means there is nothing to compare.
 type Ratio struct{ N, Total int }
 
-// ResumeActed is resume lines acted on over resume lines shown.
+// ResumeActed is resume lines acted on over resume lines shown (#21).
+// resume_shown is recorded once per SessionStart whose source is startup,
+// resume or fork; compact and clear do not count. resume_acted is recorded
+// once per session that was shown a manifest's resume line and then wrote
+// to that manifest, recorded state on purpose (coal_update_state or a
+// PATCH, not the summarizer), or opened with a "continue" style first
+// prompt.
 func (s Summary) ResumeActed() Ratio { return Ratio{s.Counts[ResumeActed], s.Counts[ResumeShown]} }
 
-// Attached is sessions attached over sessions attached plus manifests created.
+// Attached is sessions attached over sessions attached plus manifests
+// created. session_attached is recorded once per session that attached to
+// a manifest that already existed, at SessionStart or at its first write;
+// a session that created its manifest records manifest_created instead.
 func (s Summary) Attached() Ratio {
 	a := s.Counts[SessionAttached]
 	return Ratio{a, a + s.Counts[ManifestCreated]}
