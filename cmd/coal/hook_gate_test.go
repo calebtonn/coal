@@ -36,7 +36,7 @@ func promptPayload(session, project, prompt string) string {
 
 // resume_shown counts startup, resume and fork, not compact, clear or an
 // unknown source; the resume line is printed for all of them (#21).
-func TestResumeShownCountsOnlyStartupAndResume(t *testing.T) {
+func TestResumeShownCountsStartupResumeAndFork(t *testing.T) {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	t.Setenv("HOME", filepath.Join(base, "home"))
 	home, project := filepath.Join(base, "coal"), filepath.Join(base, "budget")

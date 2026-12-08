@@ -1,6 +1,7 @@
 package fold
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -196,4 +197,43 @@ func TestGateStateStampStaleCloseOut(t *testing.T) {
 	// The next session starting closes the stale one out.
 	v.startChat(refThree, "startup")
 	v.want(2, 1)
+}
+
+// A stamp whose time does not parse never counts as recorded this session.
+func TestGateUnreadableStampDoesNotCount(t *testing.T) {
+	for _, end := range []string{"Stop", "SessionEnd"} {
+		t.Run(end, func(t *testing.T) {
+			v := setup(t)
+			id := v.firstSession()
+			v.startChat(refTwo, "startup")
+			v.a.Update(id, 0, func(m *manifest.Manifest) error {
+				raw, err := json.Marshal(manifest.StateStamp{At: "zzzz-not-a-date", RecordedBy: "coal-mcp"})
+				if err != nil {
+					return err
+				}
+				if m.Ext == nil {
+					m.Ext = map[string]json.RawMessage{}
+				}
+				m.Ext[manifest.StateExtKey] = raw
+				return nil
+			}, op("test"))
+			if end == "Stop" {
+				v.send("stop.json", "Stop", v.as(refTwo, "", ""))
+			} else {
+				v.send("session-end.json", "SessionEnd", v.as(refTwo, "", ""))
+			}
+			v.want(1, 0)
+		})
+	}
+}
+
+// A first prompt with no words is not a continuation.
+func TestGateEmptyFirstPromptIsNotContinuation(t *testing.T) {
+	v := setup(t)
+	v.firstSession()
+	v.startChat(refTwo, "startup")
+	v.send("user-prompt-submit.json", "UserPromptSubmit", v.as(refTwo, "", "???"))
+	v.send("stop.json", "Stop", v.as(refTwo, "", ""))
+	v.send("session-end.json", "SessionEnd", v.as(refTwo, "", ""))
+	v.want(1, 0)
 }

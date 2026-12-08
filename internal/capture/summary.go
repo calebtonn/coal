@@ -113,7 +113,12 @@ func IsRealPrompt(prompt string) bool {
 // request, a slash command and injected text are not (#21).
 func IsContinuation(prompt string) bool {
 	text := strings.TrimSpace(pastedBlock.ReplaceAllString(prompt, ""))
-	return IsRealPrompt(prompt) && isStopPhrase(text)
+	if !IsRealPrompt(prompt) {
+		return false
+	}
+	// A prompt with no letter or digit ("???", "👍") says nothing.
+	hasWord := strings.IndexFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
+	return hasWord && isStopPhrase(text)
 }
 
 // isStopPhrase reports whether text, ignoring case and punctuation, is

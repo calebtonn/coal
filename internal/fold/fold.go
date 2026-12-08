@@ -189,7 +189,7 @@ func (s *Session) recordResumeActed(a *app.App) {
 // this runs when later events of the session are folded. The summarizer's
 // stamps do not count.
 func (s *Session) checkStateStamp(a *app.App, m *manifest.Manifest) {
-	if st, ok := manifest.StateStampOf(m); ok && st.At >= s.StartedAt && st.RecordedBy != summarize.Tool {
+	if st, ok := manifest.StateStampOf(m); ok && stampSince(st.At, s.StartedAt) && st.RecordedBy != summarize.Tool {
 		s.recordResumeActed(a)
 	}
 }
@@ -374,7 +374,7 @@ func closeOut(a *app.App, s *Session) error {
 	// A stamp from coal_update_state or a PATCH since the session began
 	// means the model recorded state itself. The summarizer's own stamps
 	// do not count, or a late run for one session would hide the next.
-	if st, ok := manifest.StateStampOf(m); ok && st.At >= s.StartedAt && st.RecordedBy != summarize.Tool {
+	if st, ok := manifest.StateStampOf(m); ok && stampSince(st.At, s.StartedAt) && st.RecordedBy != summarize.Tool {
 		s.RecordedByModel = true
 		return nil
 	}
@@ -495,6 +495,14 @@ func resolveWritten(path string) string {
 		}
 		rest = filepath.Join(filepath.Base(dir), rest)
 	}
+}
+
+// stampSince reports whether the state stamp time is not before start.
+// An unreadable stamp or start never counts.
+func stampSince(stampAt, start string) bool {
+	a, err1 := time.Parse(time.RFC3339Nano, stampAt)
+	b, err2 := time.Parse(time.RFC3339Nano, start)
+	return err1 == nil && err2 == nil && !a.Before(b)
 }
 
 // atOrAfter reports whether at is not before the timestamp start. An
