@@ -179,10 +179,11 @@ func runHook(home, name string, stdin io.Reader) ([]byte, error) {
 		ids = nil
 	}
 	out, err := capture.ResumeOutput(m, shortID(m.ID, ids))
-	// Only a fresh start or a resume counts as a resume line shown (#21).
-	// A compact or clear inside one session would add to the denominator
-	// again. Whether a fork counts is open; it is not counted for now.
-	if err == nil && (e.Source == "startup" || e.Source == "resume") {
+	// Only a fresh start, a resume or a fork counts as a resume line shown
+	// (#21). A compact or clear inside one session would add to the
+	// denominator again. A fork is a new session that continues earlier
+	// work and gets ResumedFrom set by the fold, so it counts.
+	if err == nil && (e.Source == "startup" || e.Source == "resume" || e.Source == "fork") {
 		metrics.Record(home, metrics.ResumeShown, map[string]any{"manifest": m.ID, "session": e.SessionRef})
 	}
 	return out, err

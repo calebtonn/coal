@@ -113,8 +113,8 @@ func Summarize(home string, since time.Time) (Summary, error) {
 type Ratio struct{ N, Total int }
 
 // ResumeActed is resume lines acted on over resume lines shown (#21).
-// resume_shown is recorded once per SessionStart whose source is startup
-// or resume; compact and clear do not count. resume_acted is recorded
+// resume_shown is recorded once per SessionStart whose source is startup,
+// resume or fork; compact and clear do not count. resume_acted is recorded
 // once per session that was shown a manifest's resume line and then wrote
 // to that manifest, recorded state on purpose (coal_update_state or a
 // PATCH, not the summarizer), or opened with a "continue" style first
