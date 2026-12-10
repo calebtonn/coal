@@ -159,8 +159,8 @@ func TestGarbageIndexRecovers(t *testing.T) {
 	if len(broken) != 1 {
 		t.Errorf("broken files %v", broken)
 	}
-	if b, _ := os.ReadFile(broken[0]); !strings.HasPrefix(string(b), "garbage") {
-		t.Errorf("broken file content %q", b)
+	if b, _ := os.ReadFile(broken[0]); len(b) == 0 || strings.Trim(string(b), "\x00") != "" {
+		t.Errorf("broken file should be zeroed, got %q", b)
 	}
 	if log, _ := os.ReadFile(filepath.Join(home, "logs", "coal.log")); !strings.Contains(string(log), "moved") {
 		t.Errorf("not logged:\n%s", log)
