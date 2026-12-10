@@ -64,10 +64,20 @@ type Session struct {
 	// not count for the stretch after it.
 	EditedAt string `json:"editedAt,omitempty"`
 	// ResumedFrom is the manifest matched at sessionStart, whose resume
-	// line the hook showed; ResumeActed records that the session then
-	// wrote to it (#12).
+	// line the hook showed. ResumeActed records that the session then
+	// acted on it, once per session (#12, #21): it wrote to that
+	// manifest, a state stamp from a tool other than the summarizer is
+	// dated since the session began (coal_update_state or a PATCH), or
+	// the session's first real prompt was a continuation reply such as
+	// "continue" (capture.IsContinuation).
 	ResumedFrom string `json:"resumedFrom,omitempty"`
 	ResumeActed bool   `json:"resumeActed,omitempty"`
+	// Attached is set once the session has been counted as attached to a
+	// manifest that already existed, so it is counted once (#21).
+	Attached bool `json:"attached,omitempty"`
+	// PromptSeen is set at the session's first real prompt: not a slash
+	// command and not injected wrapper text.
+	PromptSeen bool `json:"promptSeen,omitempty"`
 }
 
 func op(action string) store.Op { return store.Op{Tool: "coal-adapter-claude-code", Action: action} }
@@ -106,6 +116,7 @@ func Apply(a *app.App, e *capture.Event) error {
 			if m := match(a, s.Cwd); m != nil {
 				s.attach(m)
 				s.ResumedFrom = m.ID
+				s.recordAttached(a)
 			}
 		}
 		if err := a.Store.WriteSession(s.SessionRef, &s); err != nil {
@@ -123,11 +134,13 @@ func Apply(a *app.App, e *capture.Event) error {
 	case capture.KindTurnEnd:
 		s.LastAssistantMessage = e.LastAssistantMessage
 		if s.ManifestID != "" {
-			if _, err := a.Update(s.ManifestID, 0, func(m *manifest.Manifest) error {
+			if m, err := a.Update(s.ManifestID, 0, func(m *manifest.Manifest) error {
 				m.State.LastActivityAt = e.At
 				return nil
 			}, op("turn end")); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return err
+			} else if err == nil && m != nil {
+				s.checkStateStamp(a, m)
 			}
 		}
 	case capture.KindSessionEnd:
@@ -143,6 +156,44 @@ func Apply(a *app.App, e *capture.Event) error {
 
 func (s *Session) attach(m *manifest.Manifest) { s.ManifestID = m.ID }
 
+func (s *Session) fields() map[string]any {
+	return map[string]any{"manifest": s.ManifestID, "session": s.SessionRef}
+}
+
+// recordAttached counts the session as attached to a manifest that
+// already existed, once per session (#21). A session that created its
+// manifest is never counted, and a repeated SessionStart (compact, clear)
+// adds nothing.
+func (s *Session) recordAttached(a *app.App) {
+	if s.Attached {
+		return
+	}
+	s.Attached = true
+	metrics.Record(a.Store.Dir(), metrics.SessionAttached, s.fields())
+}
+
+// recordResumeActed counts the session as having acted on the resume line
+// it was shown, once per session, when it is still attached to the
+// manifest that line named (#21).
+func (s *Session) recordResumeActed(a *app.App) {
+	if s.ResumeActed || s.ResumedFrom == "" || s.ResumedFrom != s.ManifestID {
+		return
+	}
+	s.ResumeActed = true
+	metrics.Record(a.Store.Dir(), metrics.ResumeActed, s.fields())
+}
+
+// checkStateStamp counts resume_acted when the matched manifest's state
+// stamp shows state recorded on purpose since the session began, by
+// coal_update_state or a PATCH. The MCP server carries no session id, so
+// this runs when later events of the session are folded. The summarizer's
+// stamps do not count.
+func (s *Session) checkStateStamp(a *app.App, m *manifest.Manifest) {
+	if st, ok := manifest.StateStampOf(m); ok && stampSince(st.At, s.StartedAt) && st.RecordedBy != summarize.Tool {
+		s.recordResumeActed(a)
+	}
+}
+
 // match picks the manifest for cwd among all manifests in the store.
 func match(a *app.App, cwd string) *manifest.Manifest {
 	ms, _ := a.Store.List()
@@ -151,6 +202,15 @@ func match(a *app.App, cwd string) *manifest.Manifest {
 
 // prompt keeps the first prompt that passes the summary filter (#11).
 func prompt(a *app.App, s *Session, text string) error {
+	// The first real prompt, one that is not a slash command or injected
+	// wrapper text, counts as acting on the resume line when it only says
+	// "continue" (#21).
+	if !s.PromptSeen && capture.IsRealPrompt(text) {
+		s.PromptSeen = true
+		if capture.IsContinuation(text) {
+			s.recordResumeActed(a)
+		}
+	}
 	if s.FirstPrompt != "" {
 		return nil
 	}
@@ -252,28 +312,19 @@ func fileWritten(a *app.App, s *Session, e *capture.Event) error {
 			s.ManifestID = ""
 		}
 	}
-	created := false
 	if s.ManifestID == "" {
 		if m := match(a, s.Cwd); m != nil {
 			s.attach(m)
+			s.recordAttached(a)
 			if err := upgradePlaceholder(a, s); err != nil {
 				return err
 			}
 		} else if err := create(a, s, cfg); err != nil {
 			return err
-		} else {
-			created = true
 		}
 	}
-	fields := map[string]any{"manifest": s.ManifestID, "session": s.SessionRef}
-	if !s.Wrote && !created {
-		metrics.Record(a.Store.Dir(), metrics.SessionAttached, fields)
-	}
 	s.Wrote = true
-	if s.ResumedFrom != "" && s.ResumedFrom == s.ManifestID && !s.ResumeActed {
-		s.ResumeActed = true
-		metrics.Record(a.Store.Dir(), metrics.ResumeActed, fields)
-	}
+	s.recordResumeActed(a)
 	prov := manifest.Provenance{Tool: s.Tool, Model: s.Model, SessionRef: s.SessionRef, CapturedBy: CapturedBy}
 	_, err := a.RegisterArtifact(s.ManifestID, store.ArtifactInput{Path: path, Unconfined: true, Producer: prov}, op("capture "+filepath.Base(path)))
 	return err
@@ -319,10 +370,11 @@ func closeOut(a *app.App, s *Session) error {
 	} else if err != nil {
 		return err
 	}
+	s.checkStateStamp(a, m)
 	// A stamp from coal_update_state or a PATCH since the session began
 	// means the model recorded state itself. The summarizer's own stamps
 	// do not count, or a late run for one session would hide the next.
-	if st, ok := manifest.StateStampOf(m); ok && st.At >= s.StartedAt && st.RecordedBy != summarize.Tool {
+	if st, ok := manifest.StateStampOf(m); ok && stampSince(st.At, s.StartedAt) && st.RecordedBy != summarize.Tool {
 		s.RecordedByModel = true
 		return nil
 	}
@@ -443,6 +495,14 @@ func resolveWritten(path string) string {
 		}
 		rest = filepath.Join(filepath.Base(dir), rest)
 	}
+}
+
+// stampSince reports whether the state stamp time is not before start.
+// An unreadable stamp or start never counts.
+func stampSince(stampAt, start string) bool {
+	a, err1 := time.Parse(time.RFC3339Nano, stampAt)
+	b, err2 := time.Parse(time.RFC3339Nano, start)
+	return err1 == nil && err2 == nil && !a.Before(b)
 }
 
 // atOrAfter reports whether at is not before the timestamp start. An
