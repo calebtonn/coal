@@ -7,3 +7,8 @@ import _ "embed"
 //
 //go:embed intent-manifest.schema.json
 var IntentManifestSchema []byte
+
+// CoalMarkerSchema is the JSON Schema 2020-12 document for the .coal marker file, v0.1.
+//
+//go:embed coal-marker.schema.json
+var CoalMarkerSchema []byte
