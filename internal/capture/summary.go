@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/calebtonn/coal/internal/secrets"
 )
@@ -61,8 +62,9 @@ func IsWrapper(text string) bool {
 // pasted blocks are removed it rejects slash commands, text opening
 // with a known wrapper tag (IsWrapper), prompts under four words, stop-list replies
 // and text that is mostly code or a stack trace. On accept it returns
-// the first plain line, whitespace collapsed, cut to 200 characters on a
-// word boundary.
+// the first plain line, whitespace collapsed, cut to its first sentence when
+// that is at most 200 characters, else to 200 characters on a word
+// boundary (#28).
 func PickSummary(prompt string) (string, bool) {
 	// Redact first, so the summary cut never leaves a fragment of a key.
 	text := strings.TrimSpace(pastedBlock.ReplaceAllString(secrets.Redact(prompt), ""))
@@ -98,7 +100,40 @@ func PickSummary(prompt string) (string, bool) {
 			break
 		}
 	}
+	if sent, ok := firstSentence(pick, MaxSummary); ok {
+		return sent, true
+	}
 	return trimWords(pick, MaxSummary), true
+}
+
+// markerRe matches a redaction marker, secrets.Marker(rule).
+var markerRe = regexp.MustCompile(`\[redacted: [^\]\n]*\]`)
+
+// firstSentence returns s up to and including its first sentence end when
+// that is at most n runes. A sentence end is ".", "?" or "!" followed by a
+// space or the end of s, outside any redaction marker. The first end is
+// also the earliest, so if it is past n no end falls within n and ok is
+// false (the caller then cuts on a word boundary).
+func firstSentence(s string, n int) (string, bool) {
+	marks := markerRe.FindAllStringIndex(s, -1)
+	inMarker := func(i int) bool {
+		for _, m := range marks {
+			if m[0] <= i && i < m[1] {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if (s[i] != '.' && s[i] != '?' && s[i] != '!') || (i+1 < len(s) && s[i+1] != ' ') || inMarker(i) {
+			continue
+		}
+		if utf8.RuneCountInString(s[:i+1]) > n {
+			return "", false
+		}
+		return s[:i+1], true
+	}
+	return "", false
 }
 
 // IsRealPrompt reports whether prompt is words the user typed: not empty,
