@@ -2,4 +2,3 @@
 # <check id>	#<issue>	<note>
 # A listed check that fails is logged, not failed. A listed check that passes
 # fails until its line is removed, in the PR that closes the issue.
-schema-published/marker	#27	the marker schema is not published

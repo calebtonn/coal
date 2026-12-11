@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coalmine.io/schema/coal-marker/0.1.json",
+  "title": "COAL marker",
+  "description": "The .coal file at a project's git top level. It anchors a directory to the Intent Manifest that sessions there attach to (ADR-013).",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["manifest"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "const": "https://coalmine.io/schema/coal-marker/0.1.json"
+    },
+    "manifest": {
+      "$ref": "#/$defs/uuid",
+      "description": "The active manifest id. Matching uses this one."
+    },
+    "manifests": {
+      "type": "array",
+      "description": "Every manifest anchored in the directory, the active one included. Written once a second manifest exists (coal new).",
+      "items": { "$ref": "#/$defs/uuid" },
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "UUIDv7, lowercase"
+    }
+  }
+}
