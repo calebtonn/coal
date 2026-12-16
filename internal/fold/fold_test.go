@@ -695,6 +695,20 @@ func (v *env) chatOnlySession(reply string) string {
 	return end
 }
 
+// chatOnlySessionC is chatOnlySession as session C, a session that has
+// not written a file earlier.
+func (v *env) chatOnlySessionC(reply string) string {
+	v.t.Helper()
+	tp := transcript(v.t, tline("user", "Hi. I'm back in this directory. What should I do?"), tline("assistant", []any{map[string]any{"type": "text", "text": reply}}))
+	withTP := func(e *capture.Event) { asC(e); e.TranscriptPath = tp }
+	v.send("session-start-resume.json", "SessionStart", withTP)
+	v.send("user-prompt-submit.json", "UserPromptSubmit", func(e *capture.Event) { withTP(e); e.Prompt = "Hi. I'm back in this directory. What should I do?" })
+	v.send("stop.json", "Stop", func(e *capture.Event) { withTP(e); e.LastAssistantMessage = reply })
+	end := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
+	v.send("session-end.json", "SessionEnd", func(e *capture.Event) { withTP(e); e.At = end })
+	return end
+}
+
 func (v *env) jobs() []string {
 	f, _ := filepath.Glob(filepath.Join(summarize.Dir(v.a.Store.Dir()), "*.json"))
 	return f
@@ -804,7 +818,8 @@ func TestChatOnlySessionWithoutStamp(t *testing.T) {
 	}
 }
 
-// A summarizer stamp does not protect state from a chat-only session.
+// A summarizer stamp protects state from a chat-only session like any
+// other stamp (#41). Extraction only fills empty fields.
 func TestChatOnlySessionAfterSummarizerStamp(t *testing.T) {
 	v := setup(t)
 	v.session1()
@@ -813,11 +828,57 @@ func TestChatOnlySessionAfterSummarizerStamp(t *testing.T) {
 	writeConfig(t, v, `{"summarizer": {"command": ["true"]}}`)
 	v.chatOnlySession(resumeOffer)
 	m, _ := v.a.Get(id)
-	if m.State.Summary != resumeOffer || m.State.NextStep != "Wire up CSV export" {
+	if m.State.Summary != "The summarizer's account." || m.State.NextStep != "Wire up CSV export" {
 		t.Errorf("state: %+v", m.State)
 	}
-	if j := v.jobs(); len(j) != 1 {
+	if j := v.jobs(); len(j) != 0 {
 		t.Errorf("jobs: %v", j)
+	}
+}
+
+// #41: the model records state, a later session writes a file and the
+// summarizer re-stamps, then a chat-only session ends. Its extraction
+// must not replace the summarizer's state.
+func TestChatOnlyAfterSummarizedWritingSession(t *testing.T) {
+	v := setup(t)
+	v.session1()
+	id := v.all()[0].ID
+	stampAt(v, id, "claude-code", hourAgo(), modelSummary, modelNext)
+	writeConfig(t, v, `{"summarizer": {"command": ["true"]}}`)
+
+	reply := "Added CSV export.\n\nNext step: add charts"
+	tpB := transcript(t, tline("user", "Add a CSV export button to the page"), tline("assistant", []any{map[string]any{"type": "text", "text": reply}}))
+	withTP := func(e *capture.Event) { asB(e); e.TranscriptPath = tpB }
+	v.send("session-start-resume.json", "SessionStart", withTP)
+	v.write("budget.html", "<h1>Budget v2</h1>")
+	v.send("post-tool-use-edit.json", "PostToolUse", withTP)
+	v.send("stop.json", "Stop", func(e *capture.Event) { withTP(e); e.LastAssistantMessage = reply })
+	v.send("session-end.json", "SessionEnd", withTP)
+	// The writing session's extraction replaced the model's state before
+	// the summarizer step.
+	m0, _ := v.a.Get(id)
+	if !strings.HasPrefix(m0.State.Summary, "Added CSV export.") || m0.State.NextStep != "add charts" {
+		t.Fatalf("the writing session did not replace the model state: %+v", m0.State)
+	}
+	jobs := v.jobs()
+	if len(jobs) != 1 {
+		t.Fatalf("jobs after the writing session: %v", jobs)
+	}
+	// The summarizer runs the job: it replaces the state and stamps it.
+	os.Remove(jobs[0])
+	stampAt(v, id, summarize.Tool, time.Now().Add(-30*time.Second).UTC().Format(time.RFC3339), "The summarizer's account.", "Wire up CSV export")
+	m, _ := v.a.Get(id)
+	if st, ok := manifest.StateStampOf(m); !ok || st.RecordedBy != summarize.Tool {
+		t.Fatalf("stamp: %+v", st)
+	}
+
+	v.chatOnlySessionC(resumeOffer)
+	m, _ = v.a.Get(id)
+	if m.State.Summary != "The summarizer's account." || m.State.NextStep != "Wire up CSV export" {
+		t.Errorf("a chat-only session replaced the summarizer's state: %+v", m.State)
+	}
+	if j := v.jobs(); len(j) != 0 {
+		t.Errorf("the chat-only session queued a summarize job: %v", j)
 	}
 }
 

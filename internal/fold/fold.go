@@ -392,11 +392,14 @@ func closeOut(a *app.App, s *Session) error {
 	if !worked {
 		return nil
 	}
-	// A session that wrote no file, after a model or the web UI recorded
-	// state in an earlier session, is talk about the work, often an
-	// offer to resume it (#20). It fills only empty fields, and gets no
-	// summarize job, whose result would replace the recorded state.
-	if st, ok := manifest.StateStampOf(m); ok && !wrote && st.RecordedBy != summarize.Tool {
+	// A session that wrote no file, after an earlier stamp, is talk about
+	// the work, often an offer to resume it (#20, #41). It fills only empty
+	// fields, and gets no summarize job, whose result would replace the
+	// recorded state. A stamp from a model or the web UI protects. The
+	// summarizer's stamp protects only when it dates from before this
+	// session started; one made since is a late run for an earlier session,
+	// and this session's own extraction must still apply.
+	if st, ok := manifest.StateStampOf(m); ok && !wrote && (st.RecordedBy != summarize.Tool || !stampSince(st.At, s.StartedAt)) {
 		return fillState(a, s, sum, next)
 	}
 	if sum != "" || next != "" {
