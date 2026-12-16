@@ -357,9 +357,9 @@ func create(a *app.App, s *Session, cfg Config) error {
 // closeOut applies the sessionEnd fallback (#2): unless the manifest's
 // state stamp shows a deliberate state write (coal_update_state or a
 // PATCH) since the session started, take state.summary and nextStep
-// from the last assistant message. A session that wrote no file only
-// fills fields that are empty when such a write came from an earlier
-// session (#20). intent.summary is never touched.
+// from the last assistant message. A session that wrote no file, after
+// an earlier stamp, never fills state.summary and fills nextStep only
+// if it is empty (#20, #42). intent.summary is never touched.
 func closeOut(a *app.App, s *Session) error {
 	if s.ManifestID == "" {
 		return nil
@@ -393,14 +393,14 @@ func closeOut(a *app.App, s *Session) error {
 		return nil
 	}
 	// A session that wrote no file, after an earlier stamp, is talk about
-	// the work, often an offer to resume it (#20, #41). It fills only empty
-	// fields, and gets no summarize job, whose result would replace the
+	// the work, often an offer to resume it (#20, #41, #42). It fills only an
+	// empty nextStep, never state.summary, and gets no summarize job, whose result would replace the
 	// recorded state. A stamp from a model or the web UI protects. The
 	// summarizer's stamp protects only when it dates from before this
 	// session started; one made since is a late run for an earlier session,
 	// and this session's own extraction must still apply.
 	if st, ok := manifest.StateStampOf(m); ok && !wrote && (st.RecordedBy != summarize.Tool || !stampSince(st.At, s.StartedAt)) {
-		return fillState(a, s, sum, next)
+		return fillState(a, s, next)
 	}
 	if sum != "" || next != "" {
 		if err := applyState(a, s, sum, next); err != nil {
@@ -515,14 +515,15 @@ func atOrAfter(at time.Time, start string) bool {
 	return err != nil || !at.Before(st)
 }
 
-// fillState writes the extracted state only into empty fields and
-// moves lastActivityAt forward, never intent.summary.
-func fillState(a *app.App, s *Session, sum, next string) error {
+// fillState is the write for a session that wrote no file, after an
+// earlier stamp. It fills state.nextStep if it is empty and moves
+// lastActivityAt forward. It never writes state.summary: the extracted
+// summary of such a session is the first paragraph of its last reply,
+// often an offer to resume, so an empty summary stays empty (#42). It
+// never touches intent.summary.
+func fillState(a *app.App, s *Session, next string) error {
 	_, err := a.Update(s.ManifestID, 0, func(m *manifest.Manifest) error {
 		changed := false
-		if m.State.Summary == "" && sum != "" {
-			m.State.Summary, changed = sum, true
-		}
 		if m.State.NextStep == "" && next != "" {
 			m.State.NextStep, changed = next, true
 		}
