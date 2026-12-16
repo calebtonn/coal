@@ -743,7 +743,7 @@ func TestChatOnlySessionKeepsRecordedState(t *testing.T) {
 	}
 }
 
-// #20: extraction still fills a field the recorded state left empty.
+// #20: extraction still fills a nextStep the recorded state left empty.
 func TestChatOnlySessionFillsEmptyFields(t *testing.T) {
 	v := setup(t)
 	v.session1()
@@ -757,6 +757,42 @@ func TestChatOnlySessionFillsEmptyFields(t *testing.T) {
 	}
 	if j := v.jobs(); len(j) != 0 {
 		t.Errorf("queued a summarize job for a chat-only session: %v", j)
+	}
+}
+
+// #42: a chat-only session never fills an empty state.summary, because
+// its extracted summary is the first paragraph of the last reply, here a
+// resume offer. nextStep is still filled when empty.
+func TestChatOnlySessionLeavesEmptySummaryEmpty(t *testing.T) {
+	for _, tc := range []struct{ name, next, want string }{
+		{"nextStep set", modelNext, modelNext},
+		{"nextStep empty", "", "add CSV export"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := setup(t)
+			v.session1()
+			id := v.all()[0].ID
+			stampAt(v, id, "claude-code", hourAgo(), "", tc.next)
+			writeConfig(t, v, `{"summarizer": {"command": ["true"]}}`)
+			reply := resumeOffer
+			if tc.next == "" {
+				reply += "\n\nNext step: add CSV export"
+			}
+			end := v.chatOnlySession(reply)
+			m, _ := v.a.Get(id)
+			if m.State.Summary != "" {
+				t.Errorf("state.summary = %q, want empty", m.State.Summary)
+			}
+			if m.State.NextStep != tc.want {
+				t.Errorf("state.nextStep = %q, want %q", m.State.NextStep, tc.want)
+			}
+			if m.State.LastActivityAt < end {
+				t.Errorf("lastActivityAt %q did not move to %q", m.State.LastActivityAt, end)
+			}
+			if j := v.jobs(); len(j) != 0 {
+				t.Errorf("queued a summarize job: %v", j)
+			}
+		})
 	}
 }
 
@@ -819,7 +855,7 @@ func TestChatOnlySessionWithoutStamp(t *testing.T) {
 }
 
 // A summarizer stamp protects state from a chat-only session like any
-// other stamp (#41). Extraction only fills empty fields.
+// other stamp (#41). Extraction only fills an empty nextStep (#42).
 func TestChatOnlySessionAfterSummarizerStamp(t *testing.T) {
 	v := setup(t)
 	v.session1()
