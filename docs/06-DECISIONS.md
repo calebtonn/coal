@@ -146,7 +146,7 @@ Short form. Add a new entry for any decision that changes the shape of the syste
 
 ## ADR-013: The project directory anchors the intent
 
-**Status.** Accepted 2026-11-05, with the `markers` setting. Resolves #4. Marker shape and schema URL filled in on 2026-11-07 from the implementation (ADR-018). Git directory trust rules for #62 noted on 2026-12-07.
+**Status.** Accepted 2026-11-05, with the `markers` setting. Resolves #4. Marker shape and schema URL filled in on 2026-11-07 from the implementation (ADR-018). Git directory trust rules for #62 noted on 2026-12-07. Lookup stops at the git top level (#34, 2026-12-16).
 
 **Context.** Sessions are not intents. One session can touch several intents, and one intent runs across many sessions and tools. Matching sessions to manifests is the hardest part of capture, and the current spec leaves it open (#4). For coding work there is already a boundary the user chose: the project directory. F5 mentions a `.coal` marker file but nothing defines it.
 
