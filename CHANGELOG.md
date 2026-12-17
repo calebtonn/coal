@@ -4,6 +4,7 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
+- #83: a session that only chats no longer replaces a summary of your work that an earlier session recorded, even when nothing recorded that summary on purpose. Its reply, often an offer to continue, used to land there when no summarizer or coal_update_state had stamped the record.
 - #34: a .coal marker in a folder above a git repo no longer attaches that repo to the marker's record. Marker lookup now stops at the repo's top level (the folder holding .git, including a worktree where .git is a file). Folders outside any repo still look up to your home folder, as before.
 - #42: a session that only chats no longer fills an empty summary of your work. Before, if the summary was empty, the first paragraph of the chat's last reply could land there, and that is often an offer to continue instead of what you built. Now the summary stays empty. Such a session still fills an empty next step and still updates the record's last activity time.
 - #41: with the optional summarizer turned on, a session that only chats no longer overwrites the summarizer's summary of your earlier work. Before, the chat's last reply could replace it, so the next resume line showed an offer to continue instead of what you built. Now such a session only fills a next step that is empty (see #42), as long as the summarizer's summary was written before the session started.

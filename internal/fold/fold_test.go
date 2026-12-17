@@ -471,7 +471,11 @@ func TestSummarizeJob(t *testing.T) {
 	tp := transcript(t, tline("user", "Add a CSV export button to the page"), tline("assistant", []any{map[string]any{"type": "text", "text": "Added the button."}}))
 	withTP := func(e *capture.Event) { asB(e); e.TranscriptPath = tp }
 	// A transcript outside Claude Code's projects dir gets no job.
+	// Session B writes a file: a chat-only session takes the protected path
+	// and queues no job (#83).
 	v.send("session-start-resume.json", "SessionStart", nil)
+	v.write("budget.html", "<h1>Budget v2</h1>")
+	v.send("post-tool-use-edit.json", "PostToolUse", asB)
 	v.send("session-end.json", "SessionEnd", asB)
 	if files, _ := filepath.Glob(filepath.Join(summarize.Dir(v.a.Store.Dir()), "*.json")); len(files) != 0 {
 		t.Fatalf("job for a transcript outside ~/.claude/projects: %v", files)
@@ -838,7 +842,9 @@ func TestWritingSessionReplacesRecordedState(t *testing.T) {
 	}
 }
 
-// With no stamp, a chat-only session's extraction applies as before.
+// With no stamp, a chat-only session takes the protected fillState path
+// (#83): it never replaces a non-empty state.summary, queues no summarize
+// job, and only fills what is empty.
 func TestChatOnlySessionWithoutStamp(t *testing.T) {
 	v := setup(t)
 	v.session1()
@@ -846,11 +852,37 @@ func TestChatOnlySessionWithoutStamp(t *testing.T) {
 	writeConfig(t, v, `{"summarizer": {"command": ["true"]}}`)
 	v.chatOnlySession(resumeOffer)
 	m, _ := v.a.Get(id)
-	if m.State.Summary != resumeOffer || m.State.NextStep != "add CSV export" {
-		t.Errorf("state: %+v", m.State)
+	if m.State.Summary == "" || m.State.Summary == resumeOffer {
+		t.Errorf("state.summary was replaced or empty: %+v", m.State)
 	}
-	if j := v.jobs(); len(j) != 1 {
+	if j := v.jobs(); len(j) != 0 {
 		t.Errorf("jobs: %v", j)
+	}
+}
+
+// #83: with no stamp at all, a chat-only session never replaces a
+// non-empty state.summary, but still fills an empty nextStep.
+func TestChatOnlySessionNoStampKeepsSummary(t *testing.T) {
+	v := setup(t)
+	v.session1()
+	id := v.all()[0].ID
+	before, _ := v.a.Get(id)
+	if before.State.Summary == "" {
+		t.Fatalf("the writing session set no summary: %+v", before.State)
+	}
+	// Clear nextStep so the test proves an empty one is still filled.
+	if before.State.NextStep != "" {
+		if _, err := v.a.Update(id, 0, func(m *manifest.Manifest) error { m.State.NextStep = ""; return nil }, op("test")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v.chatOnlySession(resumeOffer + "\n\nNext step: add CSV export")
+	m, _ := v.a.Get(id)
+	if m.State.Summary != before.State.Summary {
+		t.Errorf("summary changed: %q -> %q", before.State.Summary, m.State.Summary)
+	}
+	if m.State.NextStep == "" {
+		t.Errorf("empty nextStep was not filled: %+v", m.State)
 	}
 }
 
