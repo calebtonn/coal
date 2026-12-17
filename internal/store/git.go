@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +48,7 @@ func (s *Store) initGitLocked() error {
 	}
 	gitDir := filepath.Join(s.dir, ".git")
 	if _, err := os.Stat(gitDir); err == nil {
-		os.Chmod(gitDir, 0o700) // older versions left it 0755
+		s.tightenGit() // older versions left it 0755
 		if added {
 			s.untrackSessions()
 		}
@@ -60,8 +61,27 @@ func (s *Store) initGitLocked() error {
 			return fmt.Errorf("set up history in %s: %w", s.dir, err)
 		}
 	}
-	os.Chmod(gitDir, 0o700)
+	s.tightenGit()
 	return nil
+}
+
+// tightenGit removes group and other permission bits from .git and
+// everything under it. Git creates files with the umask, and its objects
+// are read-only 0444. Owner bits stay. Symlinks are skipped.
+func (s *Store) tightenGit() {
+	gitDir := filepath.Join(s.dir, ".git")
+	if fi, err := os.Lstat(gitDir); err != nil || !fi.IsDir() {
+		return
+	}
+	filepath.WalkDir(gitDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			os.Chmod(p, fi.Mode().Perm()&^0o077)
+		}
+		return nil
+	})
 }
 
 // ensureGitignore appends any missing line and reports whether it did.
@@ -132,6 +152,7 @@ func GitArgs(dir string, args ...string) []string {
 
 // git runs git in the data directory with GitEnv and GitArgs.
 func (s *Store) git(args ...string) (string, error) {
+	defer s.tightenGit()
 	cmd := exec.Command("git", GitArgs(s.dir, args...)...)
 	cmd.Env = GitEnv()
 	var out, errb bytes.Buffer

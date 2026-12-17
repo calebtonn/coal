@@ -84,10 +84,37 @@ func Open(dir string, opts ...Option) (*Store, error) {
 	for _, o := range opts {
 		o(s)
 	}
+	if err := checkRoot(abs); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(abs, 0o700); err != nil {
+		return nil, err
+	}
+	// Check again: the path could have been swapped after the first look.
+	if err := checkRoot(abs); err != nil {
+		return nil, err
+	}
+	var tightened []string
+	if fi, err := os.Lstat(abs); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(abs, 0o700); err != nil {
+			return nil, fmt.Errorf("data directory %s: cannot restrict it to its owner: %w", abs, err)
+		}
+		tightened = append(tightened, abs)
+	}
 	for _, sub := range paths.Subdirs {
-		if err := os.MkdirAll(filepath.Join(abs, sub), 0o700); err != nil {
+		p := filepath.Join(abs, sub)
+		if err := os.MkdirAll(p, 0o700); err != nil {
 			return nil, err
 		}
+		// Lstat, so a symlinked subdirectory is never chmodded.
+		if fi, err := os.Lstat(p); err == nil && fi.IsDir() && fi.Mode().Perm()&0o077 != 0 {
+			if os.Chmod(p, 0o700) == nil {
+				tightened = append(tightened, p)
+			}
+		}
+	}
+	if len(tightened) > 0 {
+		s.Log("tightened permissions to 0700: %s", strings.Join(tightened, ", "))
 	}
 	if err := writeIfMissing(filepath.Join(abs, "config.json"), "{\"version\":\"0.1\"}\n"); err != nil {
 		return nil, err
@@ -99,6 +126,31 @@ func Open(dir string, opts ...Option) (*Store, error) {
 		return s, s.initGit()
 	}
 	return s, nil
+}
+
+// rootOwnerUID reports the uid the data directory must belong to. Tests
+// replace it.
+var rootOwnerUID = os.Getuid
+
+// checkRoot refuses a data directory that is a symlink, is not a
+// directory, or belongs to another user. A path that does not exist is fine.
+func checkRoot(abs string) error {
+	fi, err := os.Lstat(abs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("data directory %s is a symlink; point COAL_HOME at the real directory", abs)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("data directory %s is not a directory", abs)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != rootOwnerUID() {
+		return fmt.Errorf("data directory %s is owned by uid %d, not by you (uid %d); refusing to use it", abs, st.Uid, rootOwnerUID())
+	}
+	return nil
 }
 
 // Dir returns the data directory.

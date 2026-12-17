@@ -124,6 +124,9 @@ func Open(path string) (*Index, error) {
 		db.Close()
 		return nil, fmt.Errorf("open index %s: %w", path, err)
 	}
+	for _, sfx := range append([]string{""}, Sidecars...) {
+		chmod600(path + sfx)
+	}
 	return ix, nil
 }
 
