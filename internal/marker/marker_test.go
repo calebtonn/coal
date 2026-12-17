@@ -704,3 +704,53 @@ func TestGitDirBackPointer(t *testing.T) {
 		t.Errorf("group-writable git dir was followed: %q", got)
 	}
 }
+
+func TestFindStopsAtGitTopLevel(t *testing.T) {
+	put := func(dir, id string) {
+		t.Helper()
+		b := "{\"manifest\":\"" + id + "\"}"
+		if err := os.WriteFile(filepath.Join(dir, FileName), []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("marker above repo not found", func(t *testing.T) {
+		base := sandbox(t)
+		put(base, manifest.NewID())
+		repo := mkdir(t, base, "repo")
+		mkdir(t, repo, ".git")
+		if id, dir, ok := Find(mkdir(t, repo, "sub")); ok {
+			t.Errorf("found %q in %q above the repo", id, dir)
+		}
+	})
+	t.Run("marker at repo root found from subdir", func(t *testing.T) {
+		base := sandbox(t)
+		repo := mkdir(t, base, "repo")
+		mkdir(t, repo, ".git")
+		id := manifest.NewID()
+		put(repo, id)
+		got, dir, ok := Find(mkdir(t, repo, "a", "b"))
+		if !ok || got != id || dir != repo {
+			t.Errorf("Find = %q %q %v", got, dir, ok)
+		}
+	})
+	t.Run("git file stops the walk", func(t *testing.T) {
+		base := sandbox(t)
+		put(base, manifest.NewID())
+		wt := mkdir(t, base, "wt")
+		if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := Find(mkdir(t, wt, "sub")); ok {
+			t.Error("walk passed a .git file")
+		}
+	})
+	t.Run("no git walks up", func(t *testing.T) {
+		base := sandbox(t)
+		id := manifest.NewID()
+		put(base, id)
+		got, dir, ok := Find(mkdir(t, base, "x", "y"))
+		if !ok || got != id || dir != base {
+			t.Errorf("Find = %q %q %v", got, dir, ok)
+		}
+	})
+}

@@ -364,7 +364,9 @@ func validID(id string) bool {
 // Find returns the manifest id in the nearest valid .coal marker at or
 // above cwd, and the directory holding it. Only regular files count, and
 // nothing at or above the home directory is read, so the data directory
-// $HOME/.coal or a stray file there never matches.
+// $HOME/.coal or a stray file there never matches. The walk also stops at
+// the git top level: the directory holding .git is checked, nothing above
+// it is.
 // Markers that do not parse or hold no UUIDv7 are skipped.
 func Find(cwd string) (manifestID, markerDir string, ok bool) {
 	walk(cwd, func(id, dir string) bool {
@@ -376,13 +378,17 @@ func Find(cwd string) (manifestID, markerDir string, ok bool) {
 
 // walk calls fn for each valid marker from cwd upward, nearest first,
 // until fn returns false. It stops below the home directory and the
-// filesystem root, so a .coal there is never read (ADR-013).
+// filesystem root, so a .coal there is never read, and after the first
+// directory that holds a .git file or directory (ADR-013).
 func walk(cwd string, fn func(id, dir string) bool) {
 	for dir := resolve(cwd); ; dir = filepath.Dir(dir) {
 		if Unanchored(dir) {
 			return
 		}
 		if id := read(filepath.Join(dir, FileName)); id != "" && !fn(id, dir) {
+			return
+		}
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
 			return
 		}
 		if dir == filepath.Dir(dir) {
