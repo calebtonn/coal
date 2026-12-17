@@ -144,8 +144,10 @@ func TestDataDirIsSensitive(t *testing.T) {
 	must(t, os.MkdirAll(realDir, 0o700))
 	must(t, os.Symlink(realDir, linkDir))
 	proj := t.TempDir()
-	// COAL_HOME reached through a symlink: both spellings are refused.
-	s, err := Open(linkDir, WithHistory(false))
+	// The store opens at the real dir (a symlinked data dir is refused, #50),
+	// but the data dir is still reached through the symlink spelling when
+	// registering: both spellings are refused.
+	s, err := Open(realDir, WithHistory(false))
 	must(t, err)
 	m := manifest.New("Budget", manifest.SourceUser, manifest.Provenance{Tool: "test"})
 	must(t, s.Create(m, Op{Tool: "test"}))
