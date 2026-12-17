@@ -34,17 +34,20 @@ func openCommand(goos, path string) (string, []string) {
 
 // viewCopy copies a stored body to tmp/<hex8>-<title> in the data
 // directory and returns that path. Viewers get the copy, never the
-// content-addressed original, and the name carries an extension (from
-// the MIME type when the title has none) so the default handler knows
-// the type. tmp/ is scratch; the store's history covers only manifests/
-// and sessions/.
+// content-addressed original, and the name carries an extension so the
+// default handler knows the type. tmp/ is scratch; the store's history
+// covers only manifests/ and sessions/.
+//
+// The title's own extension is kept only when it is on safeExt, a list
+// of extensions that are shown rather than run, and the MIME type lists
+// it too. Anything else, known or not, is not trusted: a runnable
+// extension is cut off, and the name gets the MIME type's extension if
+// that is on safeExt, else .txt for a text/ type, else .bin. So the name
+// never ends in an extension outside safeExt, except .bin.
 func viewCopy(home, body, title, mimeType string) (string, error) {
 	name := sanitize(title)
-	// The extension comes from the MIME type. The title's own extension is
-	// kept only when the type lists it, it cannot run anything, and the OS
-	// reads it as the same type; a misread one gets .txt after it.
 	ext := strings.ToLower(filepath.Ext(name))
-	if allowed, _ := mime.ExtensionsByType(mimeType); !slices.Contains(allowed, ext) || runnable[ext] || misread[ext] {
+	if allowed, _ := mime.ExtensionsByType(mimeType); !safeExt[ext] || !slices.Contains(allowed, ext) {
 		if runnable[ext] {
 			name = strings.TrimSuffix(name, filepath.Ext(name))
 		}
@@ -52,10 +55,6 @@ func viewCopy(home, body, title, mimeType string) (string, error) {
 			name = "artifact"
 		}
 		name += extFor(mimeType)
-	}
-	// A type with no extension can leave one that runs or is misread.
-	if e := strings.ToLower(filepath.Ext(name)); runnable[e] || misread[e] {
-		name += ".txt"
 	}
 	hex := filepath.Base(body)
 	dst := filepath.Join(home, "tmp", hex[:min(8, len(hex))]+"-"+name)
@@ -119,18 +118,30 @@ var runnable = map[string]bool{
 	".lua": true, ".tcl": true, ".applescript": true, ".scpt": true,
 }
 
-// misread extensions mean another type to the OS than to COAL: a .ts
-// TypeScript file opens as an MPEG transport stream (#22).
-var misread = map[string]bool{".ts": true}
+// safeExt lists the extensions a copy may end in: the html, doc, data
+// and image types COAL classifies, and the code types that are shown
+// rather than run (internal/store fileTypes). Scripts and .ts, which
+// some systems read as video (#22), are not on it.
+var safeExt = map[string]bool{}
+
+func init() {
+	for e := range strings.FieldsSeq("html htm md markdown txt rst json csv yaml yml xml tsv png jpg jpeg gif svg webp " +
+		"go tsx jsx rs java kt c h cc cpp hpp cs swift css scss sql svelte vue toml") {
+		safeExt["."+e] = true
+	}
+}
 
 // extFor picks a file extension for a MIME type, preferring the common
-// one, and ".txt" for any type whose extension could run or is misread.
+// one. An extension not on safeExt, or none, gives ".txt" for a text/
+// type and ".bin" for any other.
 func extFor(mimeType string) string {
-	ext := extForType(mimeType)
-	if runnable[ext] || misread[ext] {
+	if ext := extForType(mimeType); safeExt[ext] {
+		return ext
+	}
+	if base, _, err := mime.ParseMediaType(mimeType); err == nil && strings.HasPrefix(base, "text/") {
 		return ".txt"
 	}
-	return ext
+	return ".bin"
 }
 
 func extForType(mimeType string) string {
