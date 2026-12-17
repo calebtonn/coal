@@ -35,11 +35,42 @@ type Result struct {
 // columns are the FTS columns after id, with the names Matched reports.
 var columns = []string{"summary", "goal", "tags", "artifacts", "nextStep", "stateSummary"}
 
+// stopwords are common English words dropped from a query, so that "the
+// budget thing I made" searches for "budget thing".
+var stopwords = map[string]bool{
+	"the": true, "a": true, "an": true, "i": true, "me": true, "my": true,
+	"we": true, "you": true, "it": true, "that": true, "this": true,
+	"of": true, "to": true, "in": true, "on": true, "for": true,
+	"from": true, "with": true, "and": true, "or": true, "is": true,
+	"was": true, "made": true, "did": true, "do": true,
+}
+
 // ftsQuery turns user text into a safe FTS5 query: each term reduced to
 // letters, digits, '-' and '_', quoted, ANDed, the last one a prefix.
 // It returns "" when no usable term remains.
 func ftsQuery(q string) string {
-	var terms []string
+	return joinTerms(ftsTerms(q), " AND ")
+}
+
+// ftsQueryOr is ftsQuery with the terms ORed. Search uses it when the AND
+// query finds nothing.
+func ftsQueryOr(q string) string {
+	return joinTerms(ftsTerms(q), " OR ")
+}
+
+func joinTerms(terms []string, op string) string {
+	if len(terms) == 0 {
+		return ""
+	}
+	terms = append([]string(nil), terms...)
+	terms[len(terms)-1] += "*"
+	return strings.Join(terms, op)
+}
+
+// ftsTerms returns the quoted terms of q without stopwords. When every
+// term is a stopword it keeps them all, so "the" still searches.
+func ftsTerms(q string) []string {
+	var terms, kept []string
 	for _, f := range strings.Fields(q) {
 		t := strings.Map(func(r rune) rune {
 			if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
@@ -50,13 +81,15 @@ func ftsQuery(q string) string {
 		// A term of only '-' and '_' tokenizes to nothing; drop it.
 		if strings.IndexFunc(t, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0 {
 			terms = append(terms, `"`+t+`"`)
+			if !stopwords[strings.ToLower(t)] {
+				kept = append(kept, `"`+t+`"`)
+			}
 		}
 	}
-	if len(terms) == 0 {
-		return ""
+	if len(kept) == 0 {
+		return terms
 	}
-	terms[len(terms)-1] += "*"
-	return strings.Join(terms, " AND ")
+	return kept
 }
 
 // Search lists manifests matching q, best first. An empty q lists all
@@ -91,6 +124,21 @@ func (ix *Index) Search(q string, opts SearchOpts) ([]Result, error) {
 	if match == "" {
 		return results, nil
 	}
+	results, err := ix.match(match, opts.Status, limit)
+	if err != nil {
+		return nil, err
+	}
+	// Natural phrasing rarely has every word in one record, so when the AND
+	// query finds nothing, retry with the terms ORed. Same filters and ranking.
+	if len(results) == 0 && len(ftsTerms(q)) >= 2 {
+		return ix.match(ftsQueryOr(q), opts.Status, limit)
+	}
+	return results, nil
+}
+
+// match runs one FTS5 query and returns the hits, best first.
+func (ix *Index) match(match, status string, limit int) ([]Result, error) {
+	results := []Result{}
 	// The inner query ranks and limits; snippet and highlight run only on
 	// the rows that survive. bm25 weights cover every column in order, so
 	// the unindexed id column gets 0.
@@ -108,7 +156,7 @@ func (ix *Index) Search(q string, opts SearchOpts) ([]Result, error) {
 		FROM hits JOIN fts ON fts.rowid = hits.rid JOIN docs d ON d.rowid = hits.rid
 		WHERE fts MATCH ?1
 		ORDER BY hits.rank, d.source = 'user' DESC, d.last_activity_at DESC, d.id DESC`,
-		match, opts.Status, limit, markOpen, markClose)
+		match, status, limit, markOpen, markClose)
 	if err != nil {
 		return nil, err
 	}

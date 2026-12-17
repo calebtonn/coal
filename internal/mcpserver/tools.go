@@ -90,6 +90,7 @@ var stripB = strings.NewReplacer("<b>", "", "</b>", "")
 
 func (s *server) find(_ context.Context, req *mcp.CallToolRequest, in FindInput) (*mcp.CallToolResult, FindOutput, error) {
 	s.count(clientName(req))
+	s.drain("coal_find")
 	out := FindOutput{Results: []FindResult{}}
 	if in.Status != "" && !slices.Contains(statuses, in.Status) {
 		return nil, out, s.fail("coal_find", fmt.Errorf("status must be one of %s", strings.Join(statuses, ", ")))
@@ -134,6 +135,7 @@ func (s *server) load(id string) (*manifest.Manifest, error) {
 }
 
 func (s *server) get(_ context.Context, _ *mcp.CallToolRequest, in GetInput) (*mcp.CallToolResult, any, error) {
+	s.drain("coal_get")
 	m, err := s.load(in.ID)
 	if err != nil {
 		return nil, nil, s.fail("coal_get", err)
