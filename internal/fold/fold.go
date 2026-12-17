@@ -358,8 +358,8 @@ func create(a *app.App, s *Session, cfg Config) error {
 // state stamp shows a deliberate state write (coal_update_state or a
 // PATCH) since the session started, take state.summary and nextStep
 // from the last assistant message. A session that wrote no file, after
-// an earlier stamp, never fills state.summary and fills nextStep only
-// if it is empty (#20, #42). intent.summary is never touched.
+// an earlier stamp or when state.summary is already set, never fills
+// state.summary and fills nextStep only if it is empty (#20, #42, #83). intent.summary is never touched.
 func closeOut(a *app.App, s *Session) error {
 	if s.ManifestID == "" {
 		return nil
@@ -399,7 +399,11 @@ func closeOut(a *app.App, s *Session) error {
 	// summarizer's stamp protects only when it dates from before this
 	// session started; one made since is a late run for an earlier session,
 	// and this session's own extraction must still apply.
-	if st, ok := manifest.StateStampOf(m); ok && !wrote && (st.RecordedBy != summarize.Tool || !stampSince(st.At, s.StartedAt)) {
+	// With no stamp at all, a non-empty state.summary is protected the
+	// same way (#83): nothing recorded it on purpose, but a chat-only
+	// session still must not replace it with its last reply.
+	st, stamped := manifest.StateStampOf(m)
+	if !wrote && (stamped && (st.RecordedBy != summarize.Tool || !stampSince(st.At, s.StartedAt)) || !stamped && m.State.Summary != "") {
 		return fillState(a, s, next)
 	}
 	if sum != "" || next != "" {
@@ -516,7 +520,7 @@ func atOrAfter(at time.Time, start string) bool {
 }
 
 // fillState is the write for a session that wrote no file, after an
-// earlier stamp. It fills state.nextStep if it is empty and moves
+// earlier stamp or onto a non-empty state.summary (#83). It fills state.nextStep if it is empty and moves
 // lastActivityAt forward. It never writes state.summary: the extracted
 // summary of such a session is the first paragraph of its last reply,
 // often an offer to resume, so an empty summary stays empty (#42). It
