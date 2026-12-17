@@ -306,6 +306,9 @@ func fileWritten(a *app.App, s *Session, e *capture.Event) error {
 		a.Store.Log("capture: %s is outside the project %s, not captured", real, root)
 		return nil
 	}
+	if denied(root, path, real, cfg.CaptureExtensions == nil) || binaryContent(real) {
+		return nil
+	}
 	path = real
 	if s.ManifestID != "" {
 		if _, err := a.Get(s.ManifestID); errors.Is(err, store.ErrNotFound) {

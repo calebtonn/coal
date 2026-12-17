@@ -4,6 +4,7 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
+- #32: COAL now records the code a session writes in any language. Before, the hooks captured only .html, .md, .py, .ts and .tsx files, so Go, Rust, Swift, SQL and other projects needed a hand edit of `config.json`. Now every file inside the project is captured except junk and build folders (like `node_modules` and `dist`), lockfiles, binary files, and files that look like secrets or credentials (like `.env` and private keys). `captureExtensions` in `config.json` still works as an explicit list, and secret-looking and binary files are still skipped.
 - #50: COAL now checks and locks down its data folder. It refuses to start if the folder is a symlink, is not a folder, or belongs to another user, and it restricts the folder and its subfolders to you (mode 0700), logging a line when it had to. The history under `.git/` and the search index files (`index.db` and its `-wal` and `-shm` files) are kept readable by you only, even when git or the umask would have made them wider.
 
 - #43: `coal open` no longer keeps a file extension it does not know is safe to show. Before, an artifact titled like deploy.tcsh with an unknown type opened under that extension, and the default app might run it instead of showing it. Now the copy ends in a known safe extension, .txt for text, or .bin otherwise.
