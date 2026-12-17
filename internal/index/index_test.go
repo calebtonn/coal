@@ -66,8 +66,63 @@ func TestPorterAndPrefix(t *testing.T) {
 			t.Errorf("%q: got %v, want only the budget manifest", q, ids(rs))
 		}
 	}
-	if rs := search(t, ix, "budget garden", SearchOpts{}); len(rs) != 0 {
-		t.Errorf("terms are ANDed, got %v", ids(rs))
+	// No record has both terms, so the AND query is empty and the search
+	// falls back to ORing the terms.
+	rs := search(t, ix, "budget garden", SearchOpts{})
+	if got := ids(rs); len(got) != 2 || !(got[0] == m.ID && got[1] == other.ID || got[0] == other.ID && got[1] == m.ID) {
+		t.Errorf("OR fallback: got %v, want the budget and garden manifests", got)
+	}
+}
+
+func TestNaturalLanguageSearch(t *testing.T) {
+	ix, _ := open(t)
+	m := mk("Household budget tracker as a single HTML page", "user", "2026-11-01T00:00:00Z")
+	other := mk("Garden planting calendar", "user", "2026-11-01T00:00:00Z")
+	must(t, ix.Upsert(m))
+	must(t, ix.Upsert(other))
+	for _, q := range []string{"the budget thing", "the budget tracker page I made", "budget tracker page", "find the budget thing I made"} {
+		rs := search(t, ix, q, SearchOpts{})
+		if len(rs) == 0 || rs[0].ID != m.ID {
+			t.Errorf("%q: got %v, want the budget manifest first", q, ids(rs))
+		}
+	}
+	// An AND hit does not fall back to OR.
+	if rs := search(t, ix, "budget tracker", SearchOpts{}); !reflect.DeepEqual(ids(rs), []string{m.ID}) {
+		t.Errorf("AND hit widened: %v", ids(rs))
+	}
+	// Filters still apply to the OR retry.
+	if rs := search(t, ix, "the budget thing", SearchOpts{Status: "archived"}); len(rs) != 0 {
+		t.Errorf("status filter ignored on fallback: %v", ids(rs))
+	}
+	// A query of only stopwords still searches.
+	if rs := search(t, ix, "the a", SearchOpts{}); rs == nil {
+		t.Error("nil result")
+	}
+	// Hostile queries still do not error, with and without the fallback.
+	for _, q := range []string{`the "); DROP TABLE docs; --`, `budget OR`, `the (`, `NEAR(the budget) thing`, `a or`} {
+		if _, err := ix.Search(q, SearchOpts{}); err != nil {
+			t.Errorf("%q: %v", q, err)
+		}
+	}
+	if n, err := ix.Count(); err != nil || n != 2 {
+		t.Fatalf("docs after hostile queries: n=%d err=%v", n, err)
+	}
+}
+
+func TestStopwords(t *testing.T) {
+	for in, want := range map[string]string{
+		"the budget thing":  `"budget" AND "thing"*`,
+		"The Budget":        `"Budget"*`,
+		"the":               `"the"*`,
+		"a or the":          `"a" AND "or" AND "the"*`,
+		"budget tracker of": `"budget" AND "tracker"*`,
+	} {
+		if got := ftsQuery(in); got != want {
+			t.Errorf("ftsQuery(%q) = %s, want %s", in, got, want)
+		}
+	}
+	if got := ftsQueryOr("the budget thing"); got != `"budget" OR "thing"*` {
+		t.Errorf("ftsQueryOr = %s", got)
 	}
 }
 

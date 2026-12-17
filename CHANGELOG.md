@@ -4,6 +4,8 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
+- #48 (cross-tool demo): finding your work from another AI tool now works the way people ask for it. (1) A tool connected over MCP now folds the queued events of the folder it works in before it searches, so work from a session that just ended is found without running `coal queue drain` first. (2) Search ignores common filler words such as "the", "my", "I" and "made", so "the budget thing" and "the budget tracker page I made" find your budget tracker. If no record has every word, search now returns records that have any of them, best match first, instead of nothing. A search that already finds a record is unchanged. (3) The next step is now also picked up from a sentence like "The next step is adding CSV export", not only from a "Next step:" line. A vague answer such as "The next step is unclear" still records no next step.
+
 - #50: COAL now checks and locks down its data folder. It refuses to start if the folder is a symlink, is not a folder, or belongs to another user, and it restricts the folder and its subfolders to you (mode 0700), logging a line when it had to. The history under `.git/` and the search index files (`index.db` and its `-wal` and `-shm` files) are kept readable by you only, even when git or the umask would have made them wider.
 
 - #43: `coal open` no longer keeps a file extension it does not know is safe to show. Before, an artifact titled like deploy.tcsh with an unknown type opened under that extension, and the default app might run it instead of showing it. Now the copy ends in a known safe extension, .txt for text, or .bin otherwise.
