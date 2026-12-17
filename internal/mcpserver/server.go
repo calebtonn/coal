@@ -52,6 +52,7 @@ func New(a *app.App) (*mcp.Server, func() error, error) {
 		Logger:       s.log,
 		Capabilities: &mcp.ServerCapabilities{},
 	})
+	s.drain("start")
 	s.addTools(srv)
 	srv.AddResource(&mcp.Resource{
 		URI:         ActiveURI,
@@ -73,6 +74,7 @@ type ActiveItem struct {
 }
 
 func (s *server) readActive(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	s.drain("active")
 	rs, err := s.app.Search("", index.SearchOpts{Status: manifest.StatusActive, Limit: 50})
 	if err != nil {
 		s.log.Error("read active", "err", err)

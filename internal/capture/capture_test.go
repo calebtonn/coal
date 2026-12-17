@@ -136,11 +136,22 @@ func TestExtractState(t *testing.T) {
 		t.Errorf("recorded: %q, %q", sum, next)
 	}
 	cases := map[string]string{
-		"Done.\n\n- **Next step:** wire up the API.":    "wire up the API",
-		"Done.\n\nNext steps:\n1. write tests\n2. ship": "write tests",
-		"Done.\nnext: deploy":                           "deploy",
-		"Next, I will refactor the parser.":             "",
-		"The next step is unclear.":                     "",
+		"Done.\n\n- **Next step:** wire up the API.":         "wire up the API",
+		"Done.\n\nNext steps:\n1. write tests\n2. ship":      "write tests",
+		"Done.\nnext: deploy":                                "deploy",
+		"Next, I will refactor the parser.":                  "",
+		"The next step is unclear.":                          "",
+		"The next step is adding CSV export.":                "adding CSV export",
+		"Done.\n\n- **The next step is** adding CSV export.": "adding CSV export",
+		"Next steps are: write tests and ship":               "write tests and ship",
+		"The next step would be to add a chart.":             "to add a chart",
+		"Next step will be deploying":                        "deploying",
+		"The next step is TBD.":                              "",
+		"The next step is not clear yet":                     "",
+		"The next steps are undecided.":                      "",
+		"The next step is open.":                             "",
+		"The next step is open the settings page.":           "open the settings page",
+		"Next step: unclear":                                 "unclear",
 	}
 	for in, want := range cases {
 		if _, got := ExtractState(in); got != want {
