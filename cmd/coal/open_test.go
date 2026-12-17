@@ -85,10 +85,10 @@ func TestViewCopyName(t *testing.T) {
 		{"notes", "text/plain", "01234567-notes.txt"},
 		{"../../etc/passwd", "text/plain", "01234567-etc-passwd.txt"},
 		{"", "application/octet-stream", "01234567-artifact.bin"},
-		{"..", "", "01234567-artifact"},
+		{"..", "", "01234567-artifact.bin"},
 		// The extension follows the MIME type, never a runnable title.
 		{"install.sh", "text/plain", "01234567-install.txt"},
-		{"run.sh", "", "01234567-run"},
+		{"run.sh", "", "01234567-run.bin"},
 		{"page.html", "text/plain", "01234567-page.html.txt"},
 		{"PAGE.HTML", "text/html", "01234567-PAGE.HTML"},
 		{"v1.2 notes", "text/plain", "01234567-v1.2-notes.txt"},
@@ -100,11 +100,23 @@ func TestViewCopyName(t *testing.T) {
 		{"notes", "text/markdown; charset=utf-8", "01234567-notes.md"},
 		{"lib", "text/javascript; charset=utf-8", "01234567-lib.txt"},
 		{"build.py", "text/x-python; charset=utf-8", "01234567-build.txt"},
-		// A type with no extension never leaves a runnable or misread one.
-		{"a.sh.py", "application/x-foo", "01234567-a.sh.txt"},
-		{"a.js.py", "", "01234567-a.js.txt"},
-		{"app.ts", "application/typescript", "01234567-app.ts.txt"},
-		{"x.ts.sh", "", "01234567-x.ts.txt"},
+		// A type with no safe extension never leaves a runnable or misread one.
+		{"a.sh.py", "application/x-foo", "01234567-a.sh.bin"},
+		{"a.js.py", "", "01234567-a.js.bin"},
+		{"app.ts", "application/typescript", "01234567-app.ts.bin"},
+		{"x.ts.sh", "", "01234567-x.ts.bin"},
+		// An extension that is not on the safe list never survives (#43).
+		{"deploy.tcsh", "application/x-unknown", "01234567-deploy.tcsh.bin"},
+		{"deploy.tcsh", "text/x-unknown", "01234567-deploy.tcsh.txt"},
+		{"data.zzz", "application/x-unknown", "01234567-data.zzz.bin"},
+		{"data.zzz", "text/x-unknown", "01234567-data.zzz.txt"},
+		// Safe extensions are kept when the type matches.
+		{"a.html", "text/html", "01234567-a.html"},
+		{"a.md", "text/markdown", "01234567-a.md"},
+		{"a.json", "application/json", "01234567-a.json"},
+		{"a.png", "image/png", "01234567-a.png"},
+		{"a.go", "text/x-go", "01234567-a.go"},
+		{"a.rs", "text/x-rust", "01234567-a.rs"},
 	} {
 		got, err := viewCopy(home, body, c.title, c.mime)
 		if err != nil || got != filepath.Join(home, "tmp", c.want) {
