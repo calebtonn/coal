@@ -4,6 +4,7 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
+- `coal init` and the README now say where the MCP config files are for Claude Desktop and Cursor, and how to add COAL to Claude Code with `claude mcp add`. The README status no longer lists fixed bugs as open.
 - #50: COAL now checks and locks down its data folder. It refuses to start if the folder is a symlink, is not a folder, or belongs to another user, and it restricts the folder and its subfolders to you (mode 0700), logging a line when it had to. The history under `.git/` and the search index files (`index.db` and its `-wal` and `-shm` files) are kept readable by you only, even when git or the umask would have made them wider.
 
 - #43: `coal open` no longer keeps a file extension it does not know is safe to show. Before, an artifact titled like deploy.tcsh with an unknown type opened under that extension, and the default app might run it instead of showing it. Now the copy ends in a known safe extension, .txt for text, or .bin otherwise.

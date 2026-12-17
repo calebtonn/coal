@@ -65,9 +65,18 @@ func initNextSteps(bin, dir string, custom bool) string {
 	b.WriteString("1. Record what Claude Code builds. Add the COAL hooks to its settings file:\n\n")
 	fmt.Fprintf(&b, "     %s%s adapter install claude-code --settings ~/.claude/settings.json\n\n", prefix, shellQuote(bin))
 	b.WriteString("   The original file is kept as settings.json.bak.\n\n")
-	b.WriteString("2. Let AI tools search the record. Add this server to the MCP config of Claude Desktop\n")
-	b.WriteString("   or Cursor:\n\n")
+	claudeAdd := "claude mcp add coal -- " + shellQuote(bin) + " mcp"
+	if custom {
+		claudeAdd = "claude mcp add -e " + paths.EnvHome + "=" + shellQuote(dir) + " coal -- " + shellQuote(bin) + " mcp"
+	}
+	b.WriteString("2. Let AI tools search the record. Add this server to the MCP config of Claude Desktop,\n")
+	b.WriteString("   Cursor or Claude Code. The config files are:\n\n")
+	b.WriteString("     Claude Desktop (macOS): ~/Library/Application Support/Claude/claude_desktop_config.json\n")
+	b.WriteString("     Cursor: ~/.cursor/mcp.json (all projects) or .cursor/mcp.json in a project\n\n")
 	fmt.Fprintf(&b, "  %s\n\n", block)
+	b.WriteString("   For Claude Code, add it from the command line instead:\n\n")
+	fmt.Fprintf(&b, "     %s\n\n", claudeAdd)
+	b.WriteString("   Restart the client after you edit its config.\n\n")
 	b.WriteString("3. Record something now. Run this inside a project directory, not your home directory:\n\n")
 	fmt.Fprintf(&b, "     %s%s new --intent \"what I am working on\"\n", prefix, shellQuote(bin))
 	fmt.Fprintf(&b, "     %s%s find\n", prefix, shellQuote(bin))

@@ -41,6 +41,11 @@ func TestInitNextSteps(t *testing.T) {
 		"'/opt/my tools/coal' adapter install claude-code --settings ~/.claude/settings.json",
 		"'/opt/my tools/coal' new --intent",
 		"'/opt/my tools/coal' find",
+		"~/Library/Application Support/Claude/claude_desktop_config.json",
+		"~/.cursor/mcp.json",
+		".cursor/mcp.json in a project",
+		"claude mcp add coal -- '/opt/my tools/coal' mcp",
+		"Restart the client",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
@@ -69,7 +74,8 @@ func TestInitNextSteps(t *testing.T) {
 
 	got = initNextSteps("/usr/local/bin/coal", "/data/coal", true)
 	if !strings.Contains(got, "COAL_HOME=/data/coal /usr/local/bin/coal adapter install") ||
-		!strings.Contains(got, `"COAL_HOME": "/data/coal"`) {
+		!strings.Contains(got, `"COAL_HOME": "/data/coal"`) ||
+		!strings.Contains(got, "claude mcp add -e COAL_HOME=/data/coal coal -- /usr/local/bin/coal mcp") {
 		t.Errorf("custom home not carried into the hints:\n%s", got)
 	}
 }
