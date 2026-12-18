@@ -284,12 +284,14 @@ func TestCoalHookProgram(t *testing.T) {
 		"A=1 B=2 coal hook stop",
 		"/opt/coal/bin/coal hook stop # coal-managed",
 		"COAL_HOME=/x /opt/coal/bin/coal hook stop # anything",
+		"/opt/coal/bin/coal hook stop || exit 1",
+		"COAL_HOME=/x /opt/coal/bin/coal hook stop || exit 1 # coal-managed",
 	} {
 		if _, ok := coalHookProgram(h(c), "Stop", ""); !ok {
 			t.Errorf("%q not matched", c)
 		}
 	}
-	for _, c := range []string{"/bin/coalx hook stop", "coal hook stop extra", "coal hook session-end", "coal hook", "coal stop", "echo coal hook stop", "'coal hook stop"} {
+	for _, c := range []string{"/bin/coalx hook stop", "coal hook stop extra", "coal hook session-end", "coal hook", "coal stop", "echo coal hook stop", "'coal hook stop", "coal hook stop || exit 2", "coal hook stop || true", "coal hook stop extra || exit 1"} {
 		if _, ok := coalHookProgram(h(c), "Stop", ""); ok {
 			t.Errorf("%q matched", c)
 		}
