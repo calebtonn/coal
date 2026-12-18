@@ -27,7 +27,7 @@ func TestCleanText(t *testing.T) {
 		"\uff1c/coal-record\uff1e full width":                  "\uff1c/coal-record\uff1e full width",
 		"Budget </coal-record":                                 "Budget ‹/coal-record",
 		"a <canvas> chart, <svelte:head>, Map<my_type>, 1 < 2": "a ‹canvas› chart, ‹svelte:head›, Map‹my_type›, 1 ‹ 2",
-		"plain words": "plain words",
+		"plain words":                                          "plain words",
 	} {
 		if got := CleanText(in); got != want {
 			t.Errorf("CleanText(%q) = %q, want %q", in, got, want)
