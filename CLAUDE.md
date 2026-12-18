@@ -28,8 +28,8 @@ Layout:
 
 ```
 cmd/coal/                the one binary: CLI, daemon, MCP server, hooks
-internal/                app, capture, daemon, drift, fold, importer, index, manifest, marker,
-                         mcpserver, metrics, paths, queue, secrets, store, summarize
+internal/                app, capture, daemon, drift, fold, importer, index, logfile, manifest,
+                         marker, mcpserver, metrics, paths, queue, secrets, store, summarize
 spec/                    the schema, embedded in the binary
 web/                     Svelte UI
 scripts/                 install, install-smoke, demo, replay, mcp-smoke, sandbox guard
@@ -63,7 +63,7 @@ Set by `COAL_HOME` or the `--home` flag; the default is `~/.coal`.
   sessions/                    per-session capture scratch
   tmp/                         copies made by coal open; work dirs for summarize jobs
   trash/
-  logs/                        daemon.log, mcp.log, coal.log, metrics.jsonl
+  logs/                        daemon.log, mcp.log, coal.log (rotates at 5 MB), metrics.jsonl
 ```
 
 `coal reindex` must rebuild `index.db` from `manifests/` alone. If that stops being true, something is wrong.

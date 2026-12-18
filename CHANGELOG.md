@@ -5,6 +5,7 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 ## Unreleased
 
 - #57: COAL now checks that a stored file is still the file it saved. Every copy in `~/.coal/artifacts/` is named by its SHA-256 fingerprint, but nothing checked it after saving, so a damaged disk, a sync tool or another program could change a file and COAL would keep serving it. Now `coal open`, other AI tools reading through `coal_read_artifact`, and the local web server check the fingerprint every time and refuse a file that changed, with a message saying so. New `coal verify` checks every stored file and lists the ones that changed, are missing, or belong to no record; it changes nothing. To fix a changed file, add the original again with `coal add`: COAL moves the changed copy to `trash/` and stores the original.
+- #54: COAL's Claude Code hooks can no longer hold up or block your session. Every hook now has a time limit (10 seconds at session start, 5 for the rest), and COAL stops itself a little sooner, leaving any work it did not finish queued for later, so nothing is lost. A crash inside a hook can no longer block a prompt. When a hook fails, `coal stats` now says so ("capture problems: N hook errors"), along with how many events are waiting in `queue/failed`, so a week of use is not lost silently. `logs/coal.log` now rotates at 5 MB. Run `coal adapter install claude-code --settings <file>` again to get the new hooks; it replaces the old ones.
 
 ## v0.1.0 - 2026-12-18
 

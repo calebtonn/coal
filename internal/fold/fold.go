@@ -347,6 +347,12 @@ func create(a *app.App, s *Session, cfg Config) error {
 		return err
 	}
 	s.attach(m)
+	// Save the session now, not at the end of Apply: a hook that gives
+	// up mid-fold (#54) leaves this event queued, and the refold must
+	// find the manifest it made instead of making a second one.
+	if err := a.Store.WriteSession(s.SessionRef, s); err != nil {
+		return err
+	}
 	metrics.Record(a.Store.Dir(), metrics.ManifestCreated, map[string]any{"manifest": m.ID, "session": s.SessionRef})
 	if cfg.Markers == MarkersNone {
 		return nil

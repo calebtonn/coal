@@ -60,6 +60,7 @@ flowchart TD
     manifest["internal/manifest<br/>types, ids, validation"]
     metrics["internal/metrics"]
     paths["internal/paths"]
+    logfile["internal/logfile<br/>coal.log, rotated"]
     spec["spec/<br/>JSON Schema, embedded"]
     web["web/<br/>Svelte 5 UI, built with Bun, embedded"]
 
@@ -84,6 +85,8 @@ flowchart TD
     summarize --> app
     summarize --> capture
     queue --> capture
+    queue --> logfile
+    store --> logfile
     app --> store
     app --> index
     store --> manifest
@@ -122,7 +125,7 @@ sequenceDiagram
     H->>Q: queue, drain
     Q->>S: bump lastActivityAt, keep the last reply
     U->>CC: ends session
-    CC->>H: SessionEnd (the adapter installs the hook with a 5 s timeout, and the hook only queues an event)
+    CC->>H: SessionEnd (the adapter installs every hook with a timeout, 5 s here, and this hook only queues an event)
     H->>Q: queue/<eventId>.json only, exit
     Q->>S: later (daemon tick, next SessionStart or coal queue drain): extract state.summary and nextStep unless the model recorded state
     Q->>S: queue a summarize job when config.summarizer is set
