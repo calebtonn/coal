@@ -17,6 +17,7 @@ import (
 	"github.com/calebtonn/coal/internal/app"
 	"github.com/calebtonn/coal/internal/capture"
 	"github.com/calebtonn/coal/internal/fold"
+	"github.com/calebtonn/coal/internal/logfile"
 	"github.com/calebtonn/coal/internal/manifest"
 	"github.com/calebtonn/coal/internal/marker"
 	"github.com/calebtonn/coal/internal/metrics"
@@ -46,17 +47,46 @@ const maxPayload = 16 << 20
 // sessionStartWait bounds how long session-start waits for the queue lock.
 const sessionStartWait = time.Second
 
+// hookLimit bounds one hook run in process (#54). run is how long the
+// hook works before it gives up and exits 0; fold is how long it keeps
+// taking queued events to fold. run sits below the timeout the adapter
+// installs for the event (adapterHooks), so COAL stops itself first.
+type hookLimit struct{ run, fold time.Duration }
+
+// hookLimits holds the limit for each hook; tests shorten them.
+var hookLimits = map[string]hookLimit{
+	"session-start":      {run: 8 * time.Second, fold: 4 * time.Second},
+	"user-prompt-submit": {run: 4 * time.Second, fold: 2 * time.Second},
+	"post-tool-use":      {run: 4 * time.Second, fold: 2 * time.Second},
+	"stop":               {run: 4 * time.Second, fold: 2 * time.Second},
+	"session-end":        {run: 4 * time.Second, fold: 0},
+}
+
+func limitsFor(name string) hookLimit {
+	if l, ok := hookLimits[name]; ok {
+		return l
+	}
+	return hookLimit{run: 4 * time.Second, fold: 2 * time.Second}
+}
+
+// foldEvent folds one queued event; tests replace it to make a fold slow.
+var foldEvent = fold.Apply
+
+// hookFinished, when set, is called after a hook's work ends, even one
+// the hook gave up on. Tests use it to wait for abandoned work.
+var hookFinished func()
+
 func init() {
 	register(hookCmd)
 	register(queueCmd)
 }
 
-// dropHookCommentArgs drops a trailing "# ..." that arrived as argv, so
-// `coal hook session-start # coal-managed` works even when the hook is not
-// run through a shell (Security L8 / macOS).
+// dropHookCommentArgs drops a trailing "# ..." or "|| exit 1 ..." that
+// arrived as argv, so `coal hook session-start || exit 1 # coal-managed`
+// works even when the hook is not run through a shell (Security L8 / macOS).
 func dropHookCommentArgs(args []string) []string {
 	for i, a := range args {
-		if a == "#" {
+		if a == "#" || a == "||" {
 			return args[:i]
 		}
 	}
@@ -90,17 +120,13 @@ func hookCmd() *cobra.Command {
 				return nil
 			}
 			// Whatever happens, read stdin to EOF, never panic out, and
-			// exit 0: a hook must not fail the user's session. The
-			// recover is deferred first so it also covers the drain.
-			var home string
-			defer func() {
-				if r := recover(); r != nil {
-					hookLog(home, "hook %s: panic: %v\n%s", args[0], r, debug.Stack())
-				}
-			}()
-			defer io.Copy(io.Discard, stdin)
+			// exit 0: a hook must not fail the user's session. Errors go to
+			// logs/coal.log and count as hook_error in coal stats (#54).
 			home, err := dataHome()
 			if err != nil {
+				io.Copy(io.Discard, stdin)
+				// No data dir means no log file; stderr is all there is.
+				fmt.Fprintf(cmd.ErrOrStderr(), "coal hook %s: cannot find the data directory, nothing was recorded: %v\n", args[0], err)
 				return nil
 			}
 			// Marker warnings stay out of the session: they go to
@@ -109,12 +135,47 @@ func hookCmd() *cobra.Command {
 				hookLog(home, "marker: "+format, args...)
 			})
 			defer marker.SetWarn(nil)
-			out, err := runHook(home, args[0], stdin)
-			if err != nil {
-				hookLog(home, "hook %s: %v", args[0], err)
+			type result struct {
+				out []byte
+				err error
 			}
-			if len(out) > 0 {
-				cmd.OutOrStdout().Write(out)
+			// Read the limits and the fold function here, not in the
+			// goroutine, which may outlive this function in tests.
+			lim, apply, finished := limitsFor(args[0]), foldEvent, hookFinished
+			done := make(chan result, 1)
+			go func() {
+				var r result
+				// Deferred first, so it also covers the stdin drain below.
+				defer func() {
+					if p := recover(); p != nil {
+						r = result{err: fmt.Errorf("panic: %v\n%s", p, debug.Stack())}
+					}
+					done <- r
+					if finished != nil {
+						finished()
+					}
+				}()
+				defer io.Copy(io.Discard, stdin)
+				r.out, r.err = runHook(home, args[0], stdin, lim, apply)
+			}()
+			// The hook gives up before the timeout the adapter installs,
+			// so Claude Code never has to kill it and the session is never
+			// held longer than that. The process then exits and kills any
+			// fold in progress. Its event stays queued until a fold
+			// completes, so it is folded again later and nothing is lost.
+			limit := lim.run
+			timer := time.NewTimer(limit)
+			defer timer.Stop()
+			select {
+			case r := <-done:
+				if r.err != nil {
+					hookFail(home, args[0], "%v", r.err)
+				}
+				if len(r.out) > 0 {
+					cmd.OutOrStdout().Write(r.out)
+				}
+			case <-timer.C:
+				hookFail(home, args[0], "gave up after %v; anything not folded stays queued for the daemon or the next hook", limit)
 			}
 			return nil
 		},
@@ -122,7 +183,8 @@ func hookCmd() *cobra.Command {
 }
 
 // runHook does the work of one hook and returns what goes on stdout.
-func runHook(home, name string, stdin io.Reader) ([]byte, error) {
+func runHook(home, name string, stdin io.Reader, lim hookLimit, apply func(*app.App, *capture.Event) error) ([]byte, error) {
+	start := time.Now()
 	event, ok := hookEvents[name]
 	if !ok {
 		return nil, fmt.Errorf("unknown hook %q", name)
@@ -151,18 +213,21 @@ func runHook(home, name string, stdin io.Reader) ([]byte, error) {
 	if e.Kind == capture.KindSessionEnd {
 		return nil, nil
 	}
-	f := &folder{home: home, hook: true}
+	f := &folder{home: home, hook: true, fold: apply}
 	defer f.close()
+	// Folding stops taking new events after foldFor; the rest wait for
+	// the daemon or the next hook (#54).
+	stop := start.Add(lim.fold)
 	if e.Kind != capture.KindSessionStart {
-		_, err := queue.Drain(home, f.apply, false)
+		_, _, err := queue.DrainWithin(home, f.apply, time.Now(), stop)
 		return nil, err
 	}
 
 	// SessionStart folds what is queued, including the previous
 	// session's end and this start, then resumes the matched manifest.
-	_, busy, err := queue.DrainUntil(home, f.apply, time.Now().Add(sessionStartWait))
+	_, busy, err := queue.DrainWithin(home, f.apply, time.Now().Add(sessionStartWait), stop)
 	if err != nil {
-		hookLog(home, "hook session-start: drain: %v", err)
+		hookFail(home, name, "drain: %v", err)
 	} else if busy {
 		hookLog(home, "hook session-start: queue busy for %v; resuming from the last folded state", sessionStartWait)
 	}
@@ -208,6 +273,7 @@ func sessionManifest(a *app.App, e *capture.Event) *manifest.Manifest {
 type folder struct {
 	home string
 	hook bool
+	fold func(*app.App, *capture.Event) error // nil means fold.Apply
 	a    *app.App
 }
 
@@ -229,6 +295,9 @@ func (f *folder) apply(e *capture.Event) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", queue.ErrUnavailable, err)
 	}
+	if f.fold != nil {
+		return f.fold(a, e)
+	}
 	return fold.Apply(a, e)
 }
 
@@ -239,17 +308,14 @@ func (f *folder) close() {
 }
 
 func hookLog(home, format string, args ...any) {
-	if home == "" {
-		return
-	}
-	dir := filepath.Join(home, "logs")
-	if os.MkdirAll(dir, 0o700) != nil {
-		return
-	}
-	if fh, err := os.OpenFile(filepath.Join(dir, "coal.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-		fmt.Fprintf(fh, "%s %s\n", manifest.Now(), fmt.Sprintf(format, args...))
-		fh.Close()
-	}
+	logfile.Printf(home, format, args...)
+}
+
+// hookFail logs a hook error and counts it as hook_error, so coal stats
+// shows that capture is failing even when nobody reads the log (#54).
+func hookFail(home, name, format string, args ...any) {
+	hookLog(home, "hook "+name+": "+format, args...)
+	metrics.Record(home, metrics.HookError, map[string]any{"hook": name})
 }
 
 func queueCmd() *cobra.Command {
