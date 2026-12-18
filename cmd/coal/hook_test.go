@@ -486,24 +486,25 @@ func TestHookGivesUpOnSlowFold(t *testing.T) {
 	home, project := filepath.Join(base, "coal"), filepath.Join(base, "budget")
 	os.MkdirAll(filepath.Join(project, ".git"), 0o755)
 
-	release, returned := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	oldFold, oldLimits := foldEvent, hookLimits
+	release := make(chan struct{})
+	var running sync.WaitGroup
+	oldFold, oldLimits, oldFinished := foldEvent, hookLimits, hookFinished
 	foldEvent = func(*app.App, *capture.Event) error {
 		<-release
-		once.Do(func() { close(returned) })
 		return queue.ErrUnavailable // stop the drain; nothing is written
 	}
+	hookFinished = running.Done
 	hookLimits = map[string]hookLimit{
 		"stop":          {run: 200 * time.Millisecond, fold: 100 * time.Millisecond},
 		"session-start": {run: 200 * time.Millisecond, fold: 100 * time.Millisecond},
 	}
 	defer func() {
 		close(release)
-		<-returned // let the abandoned fold finish before the temp dir goes
-		foldEvent, hookLimits = oldFold, oldLimits
+		running.Wait() // let the abandoned hooks finish before the temp dir goes
+		foldEvent, hookLimits, hookFinished = oldFold, oldLimits, oldFinished
 	}()
 
+	running.Add(2)
 	for _, h := range []struct{ name, file string }{{"stop", "stop.json"}, {"session-start", "session-start.json"}} {
 		out, took := hook(t, home, project, h.name, h.file)
 		if out != "" || took > time.Second {

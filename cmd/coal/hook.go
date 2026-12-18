@@ -72,6 +72,10 @@ func limitsFor(name string) hookLimit {
 // foldEvent folds one queued event; tests replace it to make a fold slow.
 var foldEvent = fold.Apply
 
+// hookFinished, when set, is called after a hook's work ends, even one
+// the hook gave up on. Tests use it to wait for abandoned work.
+var hookFinished func()
+
 func init() {
 	register(hookCmd)
 	register(queueCmd)
@@ -135,6 +139,9 @@ func hookCmd() *cobra.Command {
 				out []byte
 				err error
 			}
+			// Read the limits and the fold function here, not in the
+			// goroutine, which may outlive this function in tests.
+			lim, apply, finished := limitsFor(args[0]), foldEvent, hookFinished
 			done := make(chan result, 1)
 			go func() {
 				var r result
@@ -144,16 +151,19 @@ func hookCmd() *cobra.Command {
 						r = result{err: fmt.Errorf("panic: %v\n%s", p, debug.Stack())}
 					}
 					done <- r
+					if finished != nil {
+						finished()
+					}
 				}()
 				defer io.Copy(io.Discard, stdin)
-				r.out, r.err = runHook(home, args[0], stdin)
+				r.out, r.err = runHook(home, args[0], stdin, lim, apply)
 			}()
 			// The hook gives up before the timeout the adapter installs,
 			// so Claude Code never has to kill it and the session is never
-			// held longer than that. A fold in progress is left to finish
-			// or die with the process; its event stays queued until a fold
-			// completes, so nothing is lost.
-			limit := limitsFor(args[0]).run
+			// held longer than that. The process then exits and kills any
+			// fold in progress. Its event stays queued until a fold
+			// completes, so it is folded again later and nothing is lost.
+			limit := lim.run
 			timer := time.NewTimer(limit)
 			defer timer.Stop()
 			select {
@@ -173,7 +183,7 @@ func hookCmd() *cobra.Command {
 }
 
 // runHook does the work of one hook and returns what goes on stdout.
-func runHook(home, name string, stdin io.Reader) ([]byte, error) {
+func runHook(home, name string, stdin io.Reader, lim hookLimit, apply func(*app.App, *capture.Event) error) ([]byte, error) {
 	start := time.Now()
 	event, ok := hookEvents[name]
 	if !ok {
@@ -203,11 +213,11 @@ func runHook(home, name string, stdin io.Reader) ([]byte, error) {
 	if e.Kind == capture.KindSessionEnd {
 		return nil, nil
 	}
-	f := &folder{home: home, hook: true}
+	f := &folder{home: home, hook: true, fold: apply}
 	defer f.close()
 	// Folding stops taking new events after foldFor; the rest wait for
 	// the daemon or the next hook (#54).
-	stop := start.Add(limitsFor(name).fold)
+	stop := start.Add(lim.fold)
 	if e.Kind != capture.KindSessionStart {
 		_, _, err := queue.DrainWithin(home, f.apply, time.Now(), stop)
 		return nil, err
@@ -263,6 +273,7 @@ func sessionManifest(a *app.App, e *capture.Event) *manifest.Manifest {
 type folder struct {
 	home string
 	hook bool
+	fold func(*app.App, *capture.Event) error // nil means fold.Apply
 	a    *app.App
 }
 
@@ -284,7 +295,10 @@ func (f *folder) apply(e *capture.Event) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", queue.ErrUnavailable, err)
 	}
-	return foldEvent(a, e)
+	if f.fold != nil {
+		return f.fold(a, e)
+	}
+	return fold.Apply(a, e)
 }
 
 func (f *folder) close() {
