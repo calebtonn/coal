@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/calebtonn/coal/internal/logfile"
 	"github.com/calebtonn/coal/internal/manifest"
 	"github.com/calebtonn/coal/internal/paths"
 )
@@ -169,11 +170,7 @@ func writeIfMissing(path, content string) error {
 
 // Log appends one line to logs/coal.log. Failures are ignored.
 func (s *Store) Log(format string, args ...any) {
-	f, err := os.OpenFile(filepath.Join(s.dir, "logs", "coal.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-	if err == nil {
-		fmt.Fprintf(f, "%s %s\n", manifest.Now(), fmt.Sprintf(format, args...))
-		f.Close()
-	}
+	logfile.Printf(s.dir, format, args...)
 }
 
 var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
