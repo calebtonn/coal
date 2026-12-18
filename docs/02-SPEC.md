@@ -62,7 +62,7 @@ A file or URI produced during a session. Registered artifacts are copied into co
   queue/failed/                events that would not parse or apply; kept until you run coal queue prune --failed, which moves old ones to trash/
   queue/summarize/             summarize jobs, with its own failed/
   tmp/                         copies made by coal open (removed after 24 hours, at coal open and coal serve start), summarizer work dirs
-  trash/                       removed manifests and pruned failed events, never deleted
+  trash/                       removed manifests, pruned failed events and changed artifact bodies (artifact-<hex>.<time>.mismatch), never deleted
   logs/                        daemon.log, mcp.log, coal.log (hook and store errors), metrics.jsonl
   .git/                        history of manifests/ (ADR-014); .gitignore keeps the rest out
   .git.lock, .index.lock, .config.lock, .history-pending
@@ -104,7 +104,7 @@ One binary. `--home <dir>` on any command overrides `COAL_HOME` and `~/.coal`. I
 - `coal reindex` rebuilds `index.db` from `manifests/`
 - `coal validate <file>...` checks manifest files against the schema
 - `coal log <id> [--patch]` shows a manifest's change history (ADR-014). Its output is redacted for display, so a secret in a commit from before redaction existed shows as `[redacted: <rule>]`; the history itself is not rewritten
-- `coal verify` hashes every artifact body a manifest refers to and lists bodies that changed after COAL stored them, bodies that are missing, and bodies no manifest refers to; it exits 1 when a body is changed or missing, and changes nothing. `coal_read_artifact`, `coal open` and the daemon also check the hash on every read and refuse a changed body. Registering the original file again moves the changed body to `trash/` and stores the original (#57)
+- `coal verify` hashes every artifact body a manifest refers to and lists bodies that changed after COAL stored them, bodies that are missing or unreadable, and bodies no manifest refers to; it exits 1 when a body is changed, missing or unreadable, and changes nothing. A symlink, FIFO or other special file in `artifacts/` counts as changed and is never followed. `coal_read_artifact`, `coal open` and the daemon also check the hash on every read and refuse a changed body (`coal_read_artifact` can still return a `file://` path for a binary body; a program reading that path later reads it unchecked). Registering the original file again moves the changed body to `trash/` and stores the original (#57)
 - `coal stats [--days n]` counts local usage events from `logs/metrics.jsonl`; nothing leaves the machine
 - `coal mcp` runs the MCP server on stdio (used by tool configs)
 - `coal hook <session-start|user-prompt-submit|post-tool-use|stop|session-end>` is what the installed Claude Code hooks run: it reads the hook JSON on stdin, queues the event, and never fails the session

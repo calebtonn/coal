@@ -549,7 +549,6 @@ func guessMIME(ext string, body []byte) string {
 	return "application/octet-stream"
 }
 
-// storeBody writes artifacts/<hex> unless it is already there.
 var hexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ArtifactPath returns the body path for "sha256:<hex>" or "<hex>", or "" if invalid.

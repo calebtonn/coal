@@ -44,7 +44,7 @@ func openCommand(goos, path string) (string, []string) {
 // extension is cut off, and the name gets the MIME type's extension if
 // that is on safeExt, else .txt for a text/ type, else .bin. So the name
 // never ends in an extension outside safeExt, except .bin.
-func viewCopy(home, body, title, mimeType string) (string, error) {
+func viewCopy(home, hex string, data []byte, title, mimeType string) (string, error) {
 	name := sanitize(title)
 	ext := strings.ToLower(filepath.Ext(name))
 	if allowed, _ := mime.ExtensionsByType(mimeType); !safeExt[ext] || !slices.Contains(allowed, ext) {
@@ -56,12 +56,7 @@ func viewCopy(home, body, title, mimeType string) (string, error) {
 		}
 		name += extFor(mimeType)
 	}
-	hex := filepath.Base(body)
 	dst := filepath.Join(home, "tmp", hex[:min(8, len(hex))]+"-"+name)
-	data, err := os.ReadFile(body)
-	if err != nil {
-		return "", err
-	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
@@ -187,14 +182,14 @@ func openCmd() *cobra.Command {
 			if path == "" {
 				return fmt.Errorf("artifact %d has an invalid hash %q", n, art.Hash)
 			}
-			// Refuse a body that no longer matches its hash (#57).
-			f, err := a.Store.OpenArtifact(art.Hash)
+			// Copy the bytes that were checked against the hash, so a
+			// changed body is refused and never opened (#57).
+			data, err := a.Store.ReadArtifact(art.Hash)
 			if err != nil {
 				return fmt.Errorf("artifact %d (%s): %w", n, art.Title, err)
 			}
-			f.Close()
 			cleanOpenCopies(a.Store.Dir(), openCopyAge, time.Now())
-			if path, err = viewCopy(a.Store.Dir(), path, art.Title, art.MIME); err != nil {
+			if path, err = viewCopy(a.Store.Dir(), filepath.Base(path), data, art.Title, art.MIME); err != nil {
 				return fmt.Errorf("artifact %d (%s): %w", n, art.Title, err)
 			}
 			name, cargs := openCommand(runtime.GOOS, path)

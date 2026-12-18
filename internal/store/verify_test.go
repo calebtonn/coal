@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -68,5 +69,34 @@ func TestVerifyArtifacts(t *testing.T) {
 	}
 	if _, err := s.ReadArtifact(a.Hash); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("read of a missing body: %v", err)
+	}
+}
+
+// A symlink or FIFO named like a body is never followed or waited on: it
+// reads as changed, and registering the file again replaces it (#57).
+func TestVerifySpecialFiles(t *testing.T) {
+	s, m := setup(t)
+	page := filepath.Join(t.TempDir(), "a.html")
+	must(t, os.WriteFile(page, []byte("<p>a</p>"), 0o600))
+	a, err := s.RegisterArtifact(m.ID, ArtifactInput{Path: page, Unconfined: true}, Op{})
+	must(t, err)
+	body := s.ArtifactPath(a.Hash)
+	for name, plant := range map[string]func() error{
+		"symlink": func() error { return os.Symlink("/dev/zero", body) },
+		"fifo":    func() error { return syscall.Mkfifo(body, 0o600) },
+	} {
+		must(t, os.Remove(body))
+		must(t, plant())
+		if _, err := s.ReadArtifact(a.Hash); !errors.Is(err, ErrHashMismatch) {
+			t.Errorf("%s: read %v", name, err)
+		}
+		if r, err := s.Verify(); err != nil || len(r.Mismatched) != 1 {
+			t.Errorf("%s: verify %+v %v", name, r, err)
+		}
+		_, err = s.RegisterArtifact(m.ID, ArtifactInput{Path: page, Unconfined: true}, Op{})
+		must(t, err)
+		if b, err := s.ReadArtifact(a.Hash); err != nil || string(b) != "<p>a</p>" {
+			t.Errorf("%s: after repair %q %v", name, b, err)
+		}
 	}
 }

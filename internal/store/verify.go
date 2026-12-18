@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,13 +24,39 @@ func mismatch(hexHash string) error {
 	return fmt.Errorf("%w: artifacts/%s was changed after COAL stored it; run coal verify, and add the file again with coal add to restore it", ErrHashMismatch, hexHash)
 }
 
-// fileHash returns the hex SHA-256 of what r holds.
+// fileHash returns the hex SHA-256 of what r holds, reading at most one
+// byte past MaxBody: a longer file cannot be a stored body anyway.
 func fileHash(r io.Reader) (string, error) {
 	h := sha256.New()
-	if _, err := io.Copy(h, r); err != nil {
+	if _, err := io.Copy(h, io.LimitReader(r, MaxBody+1)); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// errNotRegular means artifacts/<hex> is a symlink, FIFO, device or
+// directory; it is treated as a changed body.
+var errNotRegular = errors.New("not a regular file")
+
+// openBody opens p for reading without following a symlink and without
+// blocking on a FIFO, and only if it is a regular file, so a planted
+// special file cannot hang a hook or point a reader elsewhere.
+func openBody(p string) (*os.File, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, errNotRegular
+	} else if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = errNotRegular
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // OpenArtifact opens the stored body for hash ("sha256:<hex>" or
@@ -41,8 +68,10 @@ func (s *Store) OpenArtifact(hash string) (*os.File, error) {
 	if p == "" {
 		return nil, fmt.Errorf("%q is not a sha256 artifact hash", hash)
 	}
-	f, err := os.Open(p)
-	if err != nil {
+	f, err := openBody(p)
+	if errors.Is(err, errNotRegular) {
+		return nil, mismatch(filepath.Base(p))
+	} else if err != nil {
 		return nil, err
 	}
 	got, err := fileHash(f)
@@ -75,16 +104,21 @@ func (s *Store) ReadArtifact(hash string) ([]byte, error) {
 // so registering the same file again repairs a damaged body (#57).
 func (s *Store) storeBody(hexHash string, body []byte) error {
 	p := filepath.Join(s.dir, "artifacts", hexHash)
-	f, err := os.Open(p)
-	if errors.Is(err, fs.ErrNotExist) {
+	got := ""
+	f, err := openBody(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return writeAtomic(p, body)
-	} else if err != nil {
+	case errors.Is(err, errNotRegular):
+		// Treated as changed: moved to trash below, then replaced.
+	case err != nil:
 		return err
-	}
-	got, err := fileHash(f)
-	f.Close()
-	if err != nil {
-		return err
+	default:
+		got, err = fileHash(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
 	}
 	if got == hexHash {
 		return nil
@@ -95,7 +129,8 @@ func (s *Store) storeBody(hexHash string, body []byte) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	if err := os.Rename(p, dst); err != nil {
+	// Another process may have repaired it first; then just write.
+	if err := os.Rename(p, dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	s.Log("artifact %s did not match its SHA-256; moved it to %s and stored the registered file again", hexHash, dst)
@@ -108,12 +143,15 @@ type VerifyReport struct {
 	Mismatched []string // hex hashes whose body does not match
 	Missing    []string // hex hashes a manifest refers to with no body, "<hex> (<manifest id>)"
 	Orphaned   []string // bodies in artifacts/ that no manifest refers to
+	Unreadable []string // "<hex>: <error>" for bodies that could not be read
 }
 
 // OK reports whether every referenced body is present and intact.
 // Orphaned bodies do not count against it: a manifest moved to trash/
 // leaves its bodies behind on purpose.
-func (r VerifyReport) OK() bool { return len(r.Mismatched) == 0 && len(r.Missing) == 0 }
+func (r VerifyReport) OK() bool {
+	return len(r.Mismatched) == 0 && len(r.Missing) == 0 && len(r.Unreadable) == 0
+}
 
 // Verify hashes every artifact body that a manifest in manifests/ refers
 // to, through artifacts[].hash and every versions[].hash, and lists the
@@ -158,7 +196,7 @@ func (s *Store) Verify() (VerifyReport, error) {
 			r.Checked++
 			r.Mismatched = append(r.Mismatched, h)
 		case err != nil:
-			return r, err
+			r.Unreadable = append(r.Unreadable, h+": "+err.Error())
 		default:
 			f.Close()
 			r.Checked++

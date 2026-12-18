@@ -37,13 +37,16 @@ func verifyCmd() *cobra.Command {
 			for _, h := range r.Missing {
 				fmt.Fprintf(w, "missing  %s\n", h)
 			}
+			for _, h := range r.Unreadable {
+				fmt.Fprintf(w, "error    %s\n", h)
+			}
 			for _, h := range r.Orphaned {
 				fmt.Fprintf(w, "orphan   %s\n", h)
 			}
-			fmt.Fprintf(w, "checked %d bodies: %d changed, %d missing, %d not referred to by any manifest\n",
-				r.Checked, len(r.Mismatched), len(r.Missing), len(r.Orphaned))
+			fmt.Fprintf(w, "checked %d bodies: %d changed, %d missing, %d unreadable, %d not referred to by any manifest\n",
+				r.Checked, len(r.Mismatched), len(r.Missing), len(r.Unreadable), len(r.Orphaned))
 			if !r.OK() {
-				return errors.New("some artifact bodies are changed or missing; see the list above")
+				return errors.New("some artifact bodies are changed, missing or unreadable; see the list above")
 			}
 			return nil
 		},
