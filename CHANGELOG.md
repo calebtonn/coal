@@ -4,6 +4,8 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
+- #101: `coal log` now prints dates ending in `Z`, like every other COAL timestamp, with any version of git. With older git, including the one on many Macs, it printed `+00:00` instead.
+
 ## v0.1.0 - 2026-12-18
 
 - `coal init` and the README now say where the MCP config files are for Claude Desktop and Cursor, and how to add COAL to Claude Code with `claude mcp add`. The README status no longer lists fixed bugs as open.
