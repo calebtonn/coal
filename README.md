@@ -46,13 +46,13 @@ It works on macOS and Linux, on Intel and ARM chips. It downloads one file, `coa
 
 ```
 Installing coal for darwin/arm64
-Checksum OK (coal_0.1.0_darwin_arm64.tar.gz)
-Installed coal 0.1.0 (go1.27.3) to /Users/you/.local/bin/coal
+Checksum OK (coal_0.1.1_darwin_arm64.tar.gz)
+Installed coal 0.1.1 (go1.27.3) to /Users/you/.local/bin/coal
 ```
 
 If it says `~/.local/bin is not on your PATH`, copy the `export PATH=...` line it prints into `~/.zshrc` (Mac) or `~/.bashrc` (Linux), then open a new terminal window. Until you do, type the full path it shows instead of `coal`.
 
-**How you know it worked.** Run `coal version`. It prints `coal 0.1.0` followed by a Go version in brackets. If it prints that, you are done with the install. If the installer says `checksum mismatch`, it installed nothing; run the command again, and [open an issue](https://github.com/calebtonn/coal/issues) if it repeats.
+**How you know it worked.** Run `coal version`. It prints `coal 0.1.1` followed by a Go version in brackets. If it prints that, you are done with the install. If the installer says `checksum mismatch`, it installed nothing; run the command again, and [open an issue](https://github.com/calebtonn/coal/issues) if it repeats.
 
 **Options.** `COAL_VERSION=v0.1.0` installs a specific release, `COAL_INSTALL_DIR=/some/folder` changes where it goes (put them before `sh`, as in `curl ... | COAL_VERSION=v0.1.0 sh`). Each release also carries a build attestation, which is the check against a tampered release: if you have the GitHub CLI (`gh`) logged in, the installer runs `gh attestation verify` itself and stops if it fails, and otherwise prints "Provenance not verified". You can run it yourself on any download: `gh attestation verify <file> --repo calebtonn/coal`. The decision behind all this is ADR-021.
 
