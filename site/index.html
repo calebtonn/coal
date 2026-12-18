@@ -521,9 +521,9 @@ footer .right { margin-left: auto; }
         <p class="lede">COAL keeps a record of your work outside any one tool: what you meant to do, what got made, and what comes next. It is open source, it lives in a folder on your machine, and any AI tool that supports MCP (the Model Context Protocol) can read it.</p>
         <div class="ctas">
           <a class="btn primary" href="#level-1">Enter the mine <svg aria-hidden="true"><use href="#i-down"/></svg></a>
-          <a class="btn secondary" href="https://github.com/calebtonn/coal/blob/main/docs/02-SPEC.md"><svg aria-hidden="true"><use href="#i-github"/></svg>Read the spec</a>
+          <a class="btn secondary" href="https://github.com/calebtonn/coal#install"><svg aria-hidden="true"><use href="#i-github"/></svg>Try COAL</a>
         </div>
-        <p class="note">We are building it in the open. The implementation is written in Go, and the first release, v0.1.0, is out: on macOS or Linux, install it with one command and no Go toolchain:<br><code>curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases/latest/download/install.sh | sh</code><br>It runs the demo from a recorded Claude Code session, from capture to the resume line, and has been run against one live session. The first release captures from Claude Code only, and anything else you add by hand.</p>
+        <p class="note">We are building it in the open. The first release, v0.1.0, is out for macOS and Linux: install it with one command, no Go toolchain needed. The first release captures from Claude Code only, and anything else you add by hand.</p>
       </div>
       <div class="headframe-wrap" aria-hidden="true">
         <svg class="headframe" viewBox="0 0 320 300" role="presentation">
@@ -820,7 +820,7 @@ footer .right { margin-left: auto; }
           <p class="intro">Phase 1 is the MVP, about six weeks, and it ends with a week of real use. If COAL does not get used unprompted at least five times that week, the project stops there and the spec stays open.</p>
         </div>
         <div class="strata reveal">
-          <div class="stratum"><span class="when">Phase 1</span><div><h3>Record</h3><p>Capture from Claude Code, find from any MCP tool, resume in the next session.</p></div><span class="badge now">In progress</span></div>
+          <div class="stratum"><span class="when">Phase 1</span><div><h3>Record</h3><p>Capture from Claude Code, find from any MCP tool, resume in the next session.</p></div><span class="badge now">Assaying</span></div>
           <div class="stratum"><span class="when">Phase 2</span><div><h3>Reach</h3><p>Import from chat exports (a first version of import from Claude Code session logs already exists), adapters for Cursor and Codex, semantic search with a local model.</p></div><span class="badge">Next</span></div>
           <div class="stratum"><span class="when">Phase 3</span><div><h3>Attention</h3><p>Surface the right record at the right time, by rules you can read and edit.</p></div><span class="badge">Later</span></div>
           <div class="stratum"><span class="when">Phase 4</span><div><h3>Portability</h3><p>Spec v1.0 with a second implementer, encrypted sync between your devices.</p></div><span class="badge">Later</span></div>
