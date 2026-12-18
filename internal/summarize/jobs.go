@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -39,6 +40,10 @@ type Job struct {
 // Dir is where jobs wait. Hook drains read only regular files directly
 // in queue/, so they never see it.
 func Dir(home string) string { return filepath.Join(home, "queue", "summarize") }
+
+// logProgram logs, once per process, which program the summarizer runs,
+// so an unexpected one shows up in coal.log (#56).
+var logProgram sync.Once
 
 // Result counts what RunJobs did.
 type Result struct {
@@ -84,6 +89,15 @@ func RunJobs(ctx context.Context, a *app.App) (Result, error) {
 		return r, nil
 	}
 	defer syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+	// Checked here, not when the job was queued: only the process that
+	// runs the program decides whether it may (#56). A refused config
+	// leaves every job queued.
+	prog, err := cfg.Prepare(home)
+	if err != nil {
+		a.Store.Log("summarizer: %v", err)
+		return r, err
+	}
+	logProgram.Do(func() { a.Store.Log("summarizer: this process runs %s for summarize jobs", prog) })
 	sort.Strings(names)
 	for _, n := range names {
 		if ctx.Err() != nil {
