@@ -17,15 +17,17 @@ import (
 	"github.com/calebtonn/coal/internal/paths"
 )
 
-// adapterHooks lists the Claude Code hooks COAL installs.
+// adapterHooks lists the Claude Code hooks COAL installs, each with a
+// timeout in seconds (#54). The hook gives up on its own a little sooner
+// (hookLimits in hook.go), so the timeout is a backstop.
 var adapterHooks = []struct {
 	event, arg, matcher string
 	timeout             int
 }{
-	{"SessionStart", "session-start", "", 0},
-	{"UserPromptSubmit", "user-prompt-submit", "", 0},
-	{"PostToolUse", "post-tool-use", "Write|Edit|MultiEdit|NotebookEdit", 0},
-	{"Stop", "stop", "", 0},
+	{"SessionStart", "session-start", "", 10},
+	{"UserPromptSubmit", "user-prompt-submit", "", 5},
+	{"PostToolUse", "post-tool-use", "Write|Edit|MultiEdit|NotebookEdit", 5},
+	{"Stop", "stop", "", 5},
 	{"SessionEnd", "session-end", "", 5},
 }
 
@@ -96,9 +98,16 @@ func shellQuote(s string) string {
 // is a hint; the matcher accepts commands with or without it.
 const commandMarker = "# coal-managed"
 
+// exitGuard follows every hook command. Claude Code reads exit status 2
+// as "block": for UserPromptSubmit it drops the user's prompt. coal hook
+// exits 0 on its own, but a Go runtime fatal error (out of memory, a
+// crash in another goroutine) exits 2 before any Go code can stop it. The
+// guard turns every non-zero status into 1, a non-blocking error (#54).
+const exitGuard = "|| exit 1"
+
 // hookCommand is the shell command one hook runs.
 func hookCommand(bin, home, arg string) string {
-	cmd := shellQuote(bin) + " hook " + arg + " " + commandMarker
+	cmd := shellQuote(bin) + " hook " + arg + " " + exitGuard + " " + commandMarker
 	if home != "" {
 		cmd = paths.EnvHome + "=" + shellQuote(home) + " " + cmd
 	}
@@ -211,7 +220,8 @@ func isEnvAssign(w string) bool {
 
 // coalHookProgram reports the program of a hook handler that is a COAL
 // hook for event: its command, after optional leading NAME=value
-// assignments, is `<program> hook <arg>` where the program's base name is
+// assignments, is `<program> hook <arg>`, optionally followed by
+// `|| exit 1` (exitGuard), where the program's base name is
 // coal (or is bin, the running binary, whatever it is named) and arg is the
 // argument for exactly this event. Identity is the command string alone.
 func coalHookProgram(h any, event, bin string) (prog string, ok bool) {
@@ -236,6 +246,9 @@ func coalHookProgram(h any, event, bin string) (prog string, ok bool) {
 	i := 0
 	for i < len(words) && isEnvAssign(words[i]) {
 		i++
+	}
+	if n := len(words); n-i == 6 && strings.Join(words[n-3:], " ") == exitGuard {
+		words = words[:n-3]
 	}
 	if len(words)-i != 3 || words[i+1] != "hook" || words[i+2] != want || filepath.Base(words[i]) != "coal" && words[i] != bin {
 		return "", false

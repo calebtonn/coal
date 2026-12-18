@@ -5,6 +5,7 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 ## Unreleased
 
 - #101: `coal log` now prints dates ending in `Z`, like every other COAL timestamp, with any version of git. With older git, including the one on many Macs, it printed `+00:00` instead.
+- #54: COAL's Claude Code hooks can no longer hold up or block your session. Every hook now has a time limit (10 seconds at session start, 5 for the rest), and COAL stops itself a little sooner, leaving any work it did not finish queued for later, so nothing is lost. A crash inside a hook can no longer block a prompt. When a hook fails, `coal stats` now says so ("capture problems: N hook errors"), along with how many events are waiting in `queue/failed`, so a week of use is not lost silently. `logs/coal.log` now rotates at 5 MB. Run `coal adapter install claude-code --settings <file>` again to get the new hooks; it replaces the old ones.
 
 ## v0.1.0 - 2026-12-18
 

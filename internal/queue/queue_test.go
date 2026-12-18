@@ -194,3 +194,25 @@ func TestRetryFailed(t *testing.T) {
 		t.Errorf("retried: %v", got)
 	}
 }
+
+// DrainWithin stops taking events once stop has passed and leaves the
+// rest queued; the event in progress is finished (#54).
+func TestDrainWithinStops(t *testing.T) {
+	dir := t.TempDir()
+	for range 5 {
+		if err := Enqueue(dir, ev(capture.KindPrompt)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop := time.Now().Add(50 * time.Millisecond)
+	n, busy, err := DrainWithin(dir, func(*capture.Event) error { time.Sleep(40 * time.Millisecond); return nil }, time.Now(), stop)
+	if err != nil || busy || n != 2 {
+		t.Fatalf("n=%d busy=%v err=%v", n, busy, err)
+	}
+	if left, _ := pending(Dir(dir)); len(left) != 3 {
+		t.Errorf("left %d", len(left))
+	}
+	if n, _, err := DrainWithin(dir, func(*capture.Event) error { return nil }, time.Now(), time.Time{}); n != 3 || err != nil {
+		t.Errorf("second drain n=%d err=%v", n, err)
+	}
+}
