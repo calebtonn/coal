@@ -73,7 +73,7 @@ Each task has acceptance criteria. A task is not done until they pass. Commit af
 ### T07. Daemon (`coal serve`)
 - **Done:** M4. `internal/daemon` on `net/http`, `coal serve [--port 4242]`, bound to `127.0.0.1` only (a test asserts the listener address), routes per F2, as a subcommand of the `coal` binary.
 - Serves the UI embedded from `web/dist` by `web/embed.go` at `/`, or a page saying the web UI is not built when `make web` has not run
-- `GET /api/artifacts/{hex}` sets `Content-Type` from the stored mime and `Content-Security-Policy: sandbox`; `PATCH /api/manifests/{id}` honours `If-Match` for `rev` (412 with the current manifest on a stale rev); a Host guard accepts only `127.0.0.1` and `localhost`, and an Origin guard refuses writes whose `Origin` is not the daemon's own
+- `GET /api/artifacts/{hex}` sets `Content-Type` from the stored mime and `Content-Security-Policy: sandbox`, and refuses with 409 a body that no longer matches its hash (#57); `PATCH /api/manifests/{id}` honours `If-Match` for `rev` (412 with the current manifest on a stale rev); a Host guard accepts only `127.0.0.1` and `localhost`, and an Origin guard refuses writes whose `Origin` is not the daemon's own
 - Logs to `logs/daemon.log`, rotating at 10 MB; every two seconds the tick drains the capture queue, runs any queued summarize jobs and commits pending history
 - **Accept:** `curl 127.0.0.1:4242/health` returns ok; `go test ./internal/daemon/...` covers the routes with `httptest`
 

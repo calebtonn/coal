@@ -172,6 +172,14 @@ func TestReadArtifactVersions(t *testing.T) {
 	if res.IsError || out.Text != page1 || !strings.Contains(resText(res), page1) || out.VersionCount != 1 {
 		t.Fatalf("read: %+v %s", out, resText(res))
 	}
+	// A changed body is a tool error, never returned (#57).
+	body := f.app.Store.ArtifactPath(out.Hash)
+	os.WriteFile(body, []byte("<script>evil()</script>"), 0o600)
+	res = f.call("coal_read_artifact", map[string]any{"id": f.id[:8]}, nil)
+	if !res.IsError || strings.Contains(resText(res), "evil") || !strings.Contains(resText(res), "SHA-256") {
+		t.Fatalf("changed body: %v %s", res.IsError, resText(res))
+	}
+	os.WriteFile(body, []byte(page1), 0o600)
 	page2 := page1 + "<p>CSV export</p>"
 	var reg RegisterOutput
 	res = f.call("coal_register_artifact", map[string]any{"manifestId": f.id, "content": page2, "uri": strings.Replace(f.uri, "file://", "FILE://", 1)}, &reg)

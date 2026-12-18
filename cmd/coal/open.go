@@ -187,9 +187,12 @@ func openCmd() *cobra.Command {
 			if path == "" {
 				return fmt.Errorf("artifact %d has an invalid hash %q", n, art.Hash)
 			}
-			if _, err := os.Stat(path); err != nil {
+			// Refuse a body that no longer matches its hash (#57).
+			f, err := a.Store.OpenArtifact(art.Hash)
+			if err != nil {
 				return fmt.Errorf("artifact %d (%s): %w", n, art.Title, err)
 			}
+			f.Close()
 			cleanOpenCopies(a.Store.Dir(), openCopyAge, time.Now())
 			if path, err = viewCopy(a.Store.Dir(), path, art.Title, art.MIME); err != nil {
 				return fmt.Errorf("artifact %d (%s): %w", n, art.Title, err)

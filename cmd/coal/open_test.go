@@ -62,6 +62,21 @@ func TestOpen(t *testing.T) {
 		t.Errorf("artifact 2 opened %q, want %s", got, want)
 	}
 
+	// A changed body is refused, and coal verify reports it (#57).
+	bodyPath := filepath.Join(home, "artifacts", hexOf(0))
+	os.WriteFile(bodyPath, []byte("<script>evil()</script>"), 0o600)
+	ran = nil
+	if out, err := runCoal(home, "", "open", id); err == nil || ran != nil || !strings.Contains(out, "SHA-256") {
+		t.Errorf("open of a changed body: err=%v ran=%q out=%s", err, ran, out)
+	}
+	if out, err := runCoal(home, "", "verify"); err == nil || !strings.Contains(out, "changed  "+hexOf(0)) || !strings.Contains(out, "checked 2 bodies: 1 changed") {
+		t.Errorf("verify: err=%v\n%s", err, out)
+	}
+	os.WriteFile(bodyPath, []byte("<h1>Budget</h1>"), 0o600)
+	if out := coal(t, home, "verify"); !strings.Contains(out, "checked 2 bodies: 0 changed, 0 missing") {
+		t.Errorf("clean verify:\n%s", out)
+	}
+
 	for args, want := range map[string]string{"3": "has no stored body", "4": "takes 1 to 3", "0": "takes 1 to 3"} {
 		ran = nil
 		root := rootCmd()

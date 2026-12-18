@@ -224,6 +224,16 @@ func TestArtifacts(t *testing.T) {
 		res.Header.Get("Cache-Control") != "private, max-age=31536000, immutable" {
 		t.Fatalf("artifact: %v %q", res.Header, body)
 	}
+	// A body changed after it was stored is refused, not served as
+	// immutable (#57).
+	bodyPath := a.Store.ArtifactPath(hex)
+	orig, _ := os.ReadFile(bodyPath)
+	os.WriteFile(bodyPath, []byte("<script>evil()</script>"), 0o600)
+	res, body = do(t, srv, "GET", "/api/artifacts/"+hex, "")
+	if res.StatusCode != 409 || strings.Contains(string(body), "evil") || !strings.Contains(string(body), "SHA-256") {
+		t.Fatalf("changed body: %d %s", res.StatusCode, body)
+	}
+	os.WriteFile(bodyPath, orig, 0o600)
 	for _, bad := range []string{"..%2f..%2fetc%2fpasswd", strings.ToUpper(hex), hex[:63]} {
 		res, body = do(t, srv, "GET", "/api/artifacts/"+bad, "")
 		if res.StatusCode != 400 && res.StatusCode != 404 {

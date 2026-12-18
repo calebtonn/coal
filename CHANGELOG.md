@@ -4,6 +4,8 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
+- #57: COAL now checks that a stored file is still the file it saved. Every copy in `~/.coal/artifacts/` is named by its SHA-256 fingerprint, but nothing checked it after saving, so a damaged disk, a sync tool or another program could change a file and COAL would keep serving it. Now `coal open`, other AI tools reading through `coal_read_artifact`, and the local web server check the fingerprint every time and refuse a file that changed, with a message saying so. New `coal verify` checks every stored file and lists the ones that changed, are missing, or belong to no record; it changes nothing. To fix a changed file, add the original again with `coal add`: COAL moves the changed copy to `trash/` and stores the original.
+
 ## v0.1.0 - 2026-12-18
 
 - `coal init` and the README now say where the MCP config files are for Claude Desktop and Cursor, and how to add COAL to Claude Code with `claude mcp add`. The README status no longer lists fixed bugs as open.
