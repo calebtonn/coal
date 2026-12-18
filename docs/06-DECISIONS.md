@@ -328,3 +328,23 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases
 **Consequences.** There is no release until a maintainer pushes the first tag. The first release needs one manual step, publishing the draft. Release binaries are not signed or notarized (see the macOS section); signing is deferred until there is a reason to add it, and the attestation step is the integrity check Phase 1 has beyond the checksum. The binary a release ships has the placeholder page at `/` until the web UI can be built in CI (#26); the web UI is outside the Phase 1 gate (ADR-020). Windows has no build. The README quickstart starts with the install command, and the from-source build moves to a section for contributors. `coal init` prints the adapter and MCP setup so a new user needs no other document.
 
 **In the code.** `.goreleaser.yaml`, `.github/workflows/release.yml` and `scripts/install.sh` are the release and the installer. `cmd/coal/adapter.go` finds and writes the hooks. `.github/workflows/install-test.yml` and `scripts/install-smoke.sh` are the clean-machine test; `CHANGELOG.md` records each release. `cmd/coal/main.go` holds the version string that the release build sets, and `cmd/coal/init.go` prints the next steps.
+
+## ADR-022: Capture everything in the project root except a denylist
+
+**Status.** Accepted 2026-12-17. Resolves #32. This is Caleb's chosen middle option: capture any text file in the project root except a denylist, skip binaries via a NUL sniff, and keep the 5 MiB cap.
+
+**Context.** The `PostToolUse` hook captured a written file only when its extension was in a fixed list: `.html`, `.md`, `.py`, `.ts` and `.tsx`. A project in Go, Rust, Swift, SQL or any other language had its code skipped, so the record held a manifest with no artifacts, or only the README. The workaround was to edit `captureExtensions` in `config.json` by hand, which a new user does not know to do and which every project in a new language needed again. The list guarded against capturing junk, but it did so by guessing which languages matter.
+
+**Decision.** The default policy is to capture every regular, non-binary file that a model writes inside the project root, except what a built-in denylist rejects:
+
+- Junk and build directories such as `node_modules`, `vendor`, `dist`, `build`, `target`, `.venv` and `__pycache__`, and minified files, source maps and lockfiles.
+- Binary files: a known binary extension (images, archives, executables, fonts, databases, media), or a NUL byte in the first 8 KiB of the file.
+- Likely secret and credential names, such as `.env` files, private keys and certificates, `.netrc`, `.npmrc`, Terraform state and variable files, and names containing `credentials`.
+
+The existing checks still apply on top: the file must be inside the project root, outside `.git` and the data directory, not in a sensitive path, at most 5 MiB, and its content goes through redaction before it is stored. Symlinks are resolved, and both the written path and the real path are checked against the denylist.
+
+Backward compatibility: an explicit `captureExtensions` array in `config.json` still works. When it is set, it is an allowlist and replaces the default policy, so only those extensions are captured (matched without regard to case, with or without the leading dot). The secret-name check and the NUL-byte check still apply to a listed extension, so listing `.env` or pointing at a binary does not capture it. When `captureExtensions` is absent, the default policy applies.
+
+**Consequences.** Projects in any language are recorded with no setup. The record may hold more files than before, including generated text files that the denylist does not know; the user can narrow it with `captureExtensions`, and `coal purge` removes a stored body that holds a secret. The denylist is a heuristic, not a guarantee: a secret in a file with an ordinary name is caught only by redaction. The docs that named the old extension list (`docs/02-SPEC.md`, `README.md`) change in the same PR. Smarter capture, such as honouring `.gitignore`, detecting secrets from content and learning from use, is the post-demo follow-up, tracked in #91.
+
+**In the code.** `internal/fold/deny.go` holds the denylist and the binary check. `internal/fold/config.go` reads captureExtensions. `internal/fold/fold.go` applies the policy when a PostToolUse event is folded. `internal/fold/capture_test.go` and `internal/fold/fold_test.go` test it.

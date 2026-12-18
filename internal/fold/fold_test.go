@@ -413,25 +413,19 @@ func TestCaptureExtensions(t *testing.T) {
 	v := setup(t)
 	v.send("session-start.json", "SessionStart", nil)
 	v.send("user-prompt-submit.json", "UserPromptSubmit", nil)
-	for _, name := range []string{"app.js", "style.css", "Makefile"} {
-		v.write(name, "x")
-		v.send("post-tool-use-write.json", "PostToolUse", func(e *capture.Event) { e.Path = filepath.Join(v.project, name) })
+	for _, name := range []string{"app.js", "style.css", "README.MD"} {
+		v.capture(name, "x")
 	}
-	if ms := v.all(); len(ms) != 0 {
-		t.Fatalf("default extensions captured %d", len(ms))
-	}
-	v.write("README.MD", "x")
-	v.send("post-tool-use-write.json", "PostToolUse", func(e *capture.Event) { e.Path = filepath.Join(v.project, "README.MD") })
-	if ms := v.all(); len(ms) != 1 || len(ms[0].Artifacts) != 1 {
-		t.Fatalf("upper-case .MD not captured")
+	if ms := v.all(); len(ms) != 1 || len(ms[0].Artifacts) != 3 {
+		t.Fatalf("default policy did not capture app.js, style.css and README.MD")
 	}
 	writeConfig(t, v, `{"captureExtensions": ["JS", ".css"]}`)
-	for _, name := range []string{"app.js", "style.css", "page.html"} {
+	for _, name := range []string{"extra.js", "extra.css", "page.html"} {
 		v.write(name, "y")
 		v.send("post-tool-use-write.json", "PostToolUse", func(e *capture.Event) { e.Path = filepath.Join(v.project, name) })
 	}
-	if m := v.all()[0]; len(m.Artifacts) != 3 {
-		t.Errorf("configured extensions: %d artifacts", len(m.Artifacts))
+	if m := v.all()[0]; len(m.Artifacts) != 5 {
+		t.Errorf("configured extensions: %d artifacts, want 5 (extra.js and extra.css captured, page.html skipped)", len(m.Artifacts))
 	}
 }
 

@@ -97,7 +97,7 @@ coal init
 
    Restart the client after you edit its config.
 
-3. **Record something.** Run Claude Code in a project directory and ask it to build something; the hooks queue each file it writes, and the daemon (`coal serve`) or `coal queue drain` folds the queue into a manifest. To record one without Claude Code, run this inside a project directory (not your home directory):
+3. **Record something.** Run Claude Code in a project directory and ask it to build something; the hooks queue each file it writes (every project file except junk and build folders, lockfiles, binaries, and secret or credential files; to capture only certain types, set `captureExtensions` in `config.json`), and the daemon (`coal serve`) or `coal queue drain` folds the queue into a manifest. To record one without Claude Code, run this inside a project directory (not your home directory):
 
    ```
    coal new --intent "build a budget tracker"
