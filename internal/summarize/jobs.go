@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -40,6 +42,10 @@ type Job struct {
 // in queue/, so they never see it.
 func Dir(home string) string { return filepath.Join(home, "queue", "summarize") }
 
+// logProgram logs, once per process, which program the summarizer runs,
+// so an unexpected one shows up in coal.log (#56).
+var logProgram sync.Once
+
 // Result counts what RunJobs did.
 type Result struct {
 	Done, Skipped, Failed int
@@ -58,6 +64,13 @@ func RunJobs(ctx context.Context, a *app.App) (Result, error) {
 		return r, err
 	}
 	cfg.WorkRoot = filepath.Join(home, "tmp")
+	logProgram.Do(func() {
+		prog, err := exec.LookPath(cfg.Command[0])
+		if err != nil {
+			prog = cfg.Command[0] + " (" + err.Error() + ")"
+		}
+		a.Store.Log("summarizer: this process runs %s for summarize jobs", prog)
+	})
 	dir := Dir(home)
 	ents, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {

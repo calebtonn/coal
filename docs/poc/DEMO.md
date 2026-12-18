@@ -119,9 +119,21 @@ To have a model summarize each session instead, add `summarizer` to `config.json
 }
 ```
 
-This makes a model call that you have configured, using the command you name and whatever account it uses. COAL runs the command with no shell. It sends a fixed prompt and the last `maxTranscriptBytes` of the transcript on stdin, never on the command line. It reads back two lines, `Summary:` and `Next step:`, and writes them to `state.summary` and `state.nextStep`. It never changes the intent summary.
+This makes a model call that you have configured, using `claude` and whatever account it uses. The command must be `claude` with `-p` (or `--print`), and optionally `--output-format text` or `json` and `--model <name>`; COAL refuses any other program or flag, because a model with file-edit access could otherwise change `config.json` to run something else later (#56). To run a different command, set `COAL_ALLOW_CUSTOM_SUMMARIZER=1` in the environment of `coal serve` or `coal queue drain`; that switch is never read from `config.json`. COAL also refuses a `config.json` that group or others can write, or that belongs to another user, and logs once per process which program it runs. The command runs with no shell and a short list of environment variables: `HOME`, `PATH`, `USER`, locale, proxy and CA settings, and `ANTHROPIC_*` and `CLAUDE_*`. Tokens such as `GITHUB_TOKEN` and `AWS_*` are not passed, so a summarizer that signs in through Bedrock with `AWS_*` credentials does not work. It sends a fixed prompt and the last `maxTranscriptBytes` of the transcript on stdin, never on the command line. It reads back two lines, `Summary:` and `Next step:`, and writes them to `state.summary` and `state.nextStep`. It never changes the intent summary.
 
 Jobs run only in the daemon and in `coal queue drain`, never inside a hook. A session where the model recorded its own state is skipped. A failed run, a timeout or output without a `Summary:` line writes nothing. The job moves to `queue/summarize/failed/`, and one line goes to `logs/coal.log` without any transcript text. Remove the key, or set it to `false`, to turn the summarizer off.
+
+To stop Claude Code itself from editing COAL's files, add a deny rule to the settings file you installed the hooks in:
+
+```json
+{
+  "permissions": {
+    "deny": ["Edit(~/.coal/**)", "Write(~/.coal/**)"]
+  }
+}
+```
+
+The rule covers Claude Code's file-editing tools. It does not stop a shell command the model runs, which Claude Code asks you to approve.
 
 ## Not covered yet
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -53,10 +54,84 @@ Next step: <the next concrete action, or "none">
 Transcript:
 `
 
+// EnvAllowCustom, set to 1 in the environment of the process that runs
+// summarize jobs (the daemon or coal queue drain), allows a summarizer
+// command other than the fixed claude form. It is read from the
+// environment on purpose, never from config.json, which a model with
+// file-edit access can change (#56).
+const EnvAllowCustom = "COAL_ALLOW_CUSTOM_SUMMARIZER"
+
+// modelName is what --model may carry: a model id or alias, no flags.
+var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]*$`)
+
+// checkCommand accepts only `claude` with the flags that make it print
+// one answer and exit: -p or --print, --output-format text|json, and
+// --model <name>. Any other program or flag (a shell, --settings,
+// --mcp-config, --dangerously-skip-permissions) is refused unless
+// EnvAllowCustom is set (#56).
+func checkCommand(cmd []string) error {
+	if os.Getenv(EnvAllowCustom) == "1" {
+		return nil
+	}
+	refuse := func(what string) error {
+		return fmt.Errorf("config.json summarizer: %s is not allowed; the command must be claude -p with at most --output-format text|json and --model <name>. "+
+			"To run another command, set %s=1 in the environment of coal serve or coal queue drain (not in config.json)", what, EnvAllowCustom)
+	}
+	if cmd[0] != "claude" {
+		return refuse(fmt.Sprintf("the program %q", cmd[0]))
+	}
+	print := false
+	for i := 1; i < len(cmd); i++ {
+		switch a := cmd[i]; a {
+		case "-p", "--print":
+			print = true
+		case "--output-format":
+			if i+1 >= len(cmd) || (cmd[i+1] != "text" && cmd[i+1] != "json") {
+				return refuse("--output-format without text or json")
+			}
+			i++
+		case "--model":
+			if i+1 >= len(cmd) || !modelName.MatchString(cmd[i+1]) {
+				return refuse("--model without a plain model name")
+			}
+			i++
+		default:
+			return refuse(fmt.Sprintf("the argument %q", a))
+		}
+	}
+	if !print {
+		return refuse("claude without -p")
+	}
+	return nil
+}
+
+// checkConfigFile refuses a config.json that someone other than the
+// owner of the process could have written: a summarizer runs a program,
+// so the file that names it must be the user's alone (#56).
+func checkConfigFile(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file, so its summarizer is not run", path)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s can be written by group or others (mode %v), so its summarizer is not run; chmod 600 it", path, fi.Mode().Perm())
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s belongs to another user, so its summarizer is not run", path)
+	}
+	return nil
+}
+
 // LoadConfig reads config.summarizer from home/config.json. It returns
-// nil when the file or the key is missing, null or false.
+// nil when the file or the key is missing, null or false. A summarizer
+// whose command is not the fixed claude form, or a config.json others
+// can write, is an error (#56).
 func LoadConfig(home string) (*Config, error) {
-	b, err := os.ReadFile(filepath.Join(home, "config.json"))
+	path := filepath.Join(home, "config.json")
+	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
@@ -78,6 +153,12 @@ func LoadConfig(home string) (*Config, error) {
 	}
 	if len(c.Command) == 0 || c.Command[0] == "" {
 		return nil, errors.New("config.json summarizer: command must name a program")
+	}
+	if err := checkCommand(c.Command); err != nil {
+		return nil, err
+	}
+	if err := checkConfigFile(path); err != nil {
+		return nil, err
 	}
 	if c.TimeoutSeconds <= 0 {
 		c.TimeoutSeconds = DefaultTimeoutSeconds
@@ -117,7 +198,7 @@ func Run(ctx context.Context, cfg *Config, transcriptPath string) (summary, next
 	defer os.RemoveAll(work)
 	cmd := exec.CommandContext(ctx, cfg.Command[0], cfg.Command[1:]...)
 	cmd.Dir = work
-	cmd.Env = append(os.Environ(), EnvSummarizer+"=1")
+	cmd.Env = append(childEnv(os.Environ()), EnvSummarizer+"=1")
 	cmd.Stdin = io.MultiReader(strings.NewReader(Prompt), bytes.NewReader(redactTranscript(body)))
 	var out limited
 	cmd.Stdout, cmd.Stderr = &out, io.Discard
@@ -138,6 +219,38 @@ func Run(ctx context.Context, cfg *Config, transcriptPath string) (summary, next
 		return "", "", ErrNoResult
 	}
 	return summary, nextStep, nil
+}
+
+// envKeep lists the variables a summarizer inherits; envKeepPrefix the
+// prefixes. Everything else, such as GITHUB_TOKEN or AWS_*, is dropped
+// (#56). claude needs HOME and USER to find its login, PATH to start, the
+// proxy and CA settings to reach the API, and ANTHROPIC_* or CLAUDE_* when
+// the user signs in with an API key or a custom config dir.
+var (
+	envKeep = map[string]bool{
+		"HOME": true, "PATH": true, "USER": true, "LOGNAME": true, "SHELL": true, "TMPDIR": true,
+		"LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "TERM": true,
+		"XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true, "XDG_RUNTIME_DIR": true,
+		"HTTPS_PROXY": true, "HTTP_PROXY": true, "NO_PROXY": true, "https_proxy": true, "http_proxy": true, "no_proxy": true,
+		"NODE_EXTRA_CA_CERTS": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+	}
+	envKeepPrefix = []string{"ANTHROPIC_", "CLAUDE_"}
+)
+
+// childEnv keeps only the allowed variables from env.
+func childEnv(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		keep := envKeep[k]
+		for _, p := range envKeepPrefix {
+			keep = keep || strings.HasPrefix(k, p)
+		}
+		if keep {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // redactTranscript redacts credentials in the transcript before it goes to

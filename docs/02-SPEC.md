@@ -160,7 +160,7 @@ F5.1 Matching. A `.coal` marker in `cwd` or any parent up to the git top level w
 - Search returns in under 100 ms for 10,000 manifests.
 - Daemon idle memory under 100 MB.
 - All data readable without the software: a user can `cat` a manifest and `open` an artifact.
-- No network calls except those the user configures, such as `config.summarizer`.
+- No network calls except those the user configures, such as `config.summarizer`. The summarizer command must be `claude -p` with at most `--output-format text|json` and `--model <name>` unless `COAL_ALLOW_CUSTOM_SUMMARIZER=1` is set in the environment of the process that runs jobs; it runs with an allowlisted environment (`HOME`, `PATH`, `USER`, locale, proxy and CA variables, `ANTHROPIC_*`, `CLAUDE_*`), and only from a `config.json` that is the user's and not group- or world-writable (#56).
 
 ## Out of scope for MVP
 
