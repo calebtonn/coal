@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>COAL: a record of your work that you own and any AI tool can read</title>
-<meta name="description" content="COAL will keep a record of what you build with AI tools: what you meant, what got made, and what comes next. Open source and local first. Pre-alpha: the Go implementation builds from source and runs the demo, and the first release is being built in the open.">
+<meta name="description" content="COAL will keep a record of what you build with AI tools: what you meant, what got made, and what comes next. Open source and local first. Pre-alpha: the first release, v0.1.0, installs with one command, no Go toolchain, and runs the demo.">
 <meta name="theme-color" content="#bfe1ea">
 <link rel="canonical" href="https://coalmine.io/">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
@@ -523,7 +523,7 @@ footer .right { margin-left: auto; }
           <a class="btn primary" href="#level-1">Enter the mine <svg aria-hidden="true"><use href="#i-down"/></svg></a>
           <a class="btn secondary" href="https://github.com/calebtonn/coal/blob/main/docs/02-SPEC.md"><svg aria-hidden="true"><use href="#i-github"/></svg>Read the spec</a>
         </div>
-        <p class="note">We are building it in the open. The implementation is written in Go and builds from source; there is no release yet. It runs the demo from a recorded Claude Code session, from capture to the resume line, and has been run against one live session. The first release captures from Claude Code only, and anything else you add by hand.</p>
+        <p class="note">We are building it in the open. The implementation is written in Go, and the first release, v0.1.0, is out: on macOS or Linux, install it with one command and no Go toolchain:<br><code>curl --proto '=https' --tlsv1.2 -fsSL https://github.com/calebtonn/coal/releases/latest/download/install.sh | sh</code><br>It runs the demo from a recorded Claude Code session, from capture to the resume line, and has been run against one live session. The first release captures from Claude Code only, and anything else you add by hand.</p>
       </div>
       <div class="headframe-wrap" aria-hidden="true">
         <svg class="headframe" viewBox="0 0 320 300" role="presentation">
@@ -646,7 +646,7 @@ footer .right { margin-left: auto; }
             <div class="seam" style="background:#3fb0aa"></div>
             <code class="field" style="color:#1d6b65">artifacts[]</code>
             <h3>The artifacts</h3>
-            <p>Pages, scripts and docs, copied in and addressed by their SHA-256 hash, so the record survives a moved file or a deleted chat. By default that means HTML, Markdown, Python and TypeScript; the list is a setting. Each one notes which tool made it.</p>
+            <p>Pages, scripts and docs, copied in and addressed by their SHA-256 hash, so the record survives a moved file or a deleted chat. By default that means every file in the project except junk and build folders, lockfiles, binary files, and files that look like secrets or credentials; to capture only certain types, the list is a setting. Each one notes which tool made it.</p>
           </article>
           <article class="panel card reveal">
             <div class="seam" style="background:#2e3a52"></div>
@@ -834,11 +834,11 @@ footer .right { margin-left: auto; }
         <div class="sign reveal"><span class="bolt"></span>The seam<span class="depth">−1000 m</span><span class="bolt"></span></div>
         <div class="lump reveal"><img src="assets/icon-512.png" alt="The COAL logo: a lump of coal cracked open with a diamond inside" width="300" height="300" loading="lazy" decoding="async"></div>
         <h2 id="l9" class="reveal">We are building COAL. Come join us.</h2>
-        <p class="intro reveal">The implementation is written in Go. It began as a collaborator's proof of concept and was adopted as the Phase 1 implementation on 2026-11-07 (ADR-018). It builds from source with Go 1.27, runs the demo from a recorded Claude Code session, and has been run against one live Claude Code session: capture through the real hooks, find from the CLI and over MCP, the resume line at session start, and <code>coal resume</code>. There is no release yet, the web UI builds only with a package that is not published yet, and the known bugs are open issues. Read the spec, build it, and open an issue for anything that is wrong or unclear.</p>
+        <p class="intro reveal">The implementation is written in Go. It began as a collaborator's proof of concept and was adopted as the Phase 1 implementation on 2026-11-07 (ADR-018). It builds from source with Go 1.27, runs the demo from a recorded Claude Code session, and has been run against one live Claude Code session: capture through the real hooks, find from the CLI and over MCP, the resume line at session start, and <code>coal resume</code>. The first release, v0.1.0, is published, the web UI builds only with a package that is not published yet, and the known bugs are open issues. Read the spec, build it, and open an issue for anything that is wrong or unclear.</p>
         <p class="found-msg" id="found-msg" aria-live="polite">There are 9 diamonds in the walls on the way down.</p>
         <div class="ctas reveal">
           <a class="btn primary" href="https://github.com/calebtonn/coal/blob/main/docs/02-SPEC.md"><svg aria-hidden="true"><use href="#i-github"/></svg>Read the spec</a>
-          <a class="btn secondary" href="https://github.com/calebtonn/coal/blob/main/docs/poc/DEMO.md">Build and run it</a>
+          <a class="btn secondary" href="https://github.com/calebtonn/coal/blob/main/docs/demo.md">Run the demo</a>
           <a class="btn secondary" href="https://github.com/calebtonn/coal/blob/main/CONTRIBUTING.md">How to help</a>
         </div>
       </div>
