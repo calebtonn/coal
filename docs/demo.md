@@ -34,7 +34,7 @@ coal init
 
 You see `coal init` print the data directory path, `.sandbox/coal` under this repo. You get back that directory. Running `coal init` again prints the same path.
 
-This checked run builds from source, so it needs Go. You do not need Go to get `coal` itself: the README's [Install](../README.md#install) section has a one-command install of a prebuilt binary, with no Go toolchain (#47, ADR-021). Once there is a tagged release, you can use that `coal` here instead of `make build`.
+This checked run builds from source, so it needs Go. You do not need Go to get `coal` itself: the README's [Install](../README.md#install) section has a one-command install of a prebuilt binary, with no Go toolchain (#47, ADR-021). You can use that `coal` here instead of `make build`.
 
 ## The steps
 

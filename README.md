@@ -32,7 +32,7 @@ It runs on your machine. The record is a folder of JSON files you can read with 
 
 ## Install
 
-This puts `coal`, the one program COAL is, on your computer. The five-minute walkthrough in [docs/demo.md](docs/demo.md) builds it from source instead; you can use the `coal` you install here for it too, once there is a tagged release.
+This puts `coal`, the one program COAL is, on your computer. The five-minute walkthrough in [docs/demo.md](docs/demo.md) builds it from source instead; you can use the `coal` you install here for it too.
 
 You do not need Go, Homebrew or an account. You do need to be comfortable typing commands in a terminal: on a Mac, open the Terminal app (press Command-Space, type Terminal); on Linux, open any terminal. Paste this line and press Return:
 
@@ -65,7 +65,6 @@ If it says `~/.local/bin is not on your PATH`, copy the `export PATH=...` line i
 - It runs in a terminal. There is no app, no `.pkg` installer and no window to click; the web page at `http://127.0.0.1:4242` is a placeholder in releases.
 - Capturing your Claude Code sessions means running a command that edits Claude Code's `settings.json`, and connecting Claude Desktop or Cursor means pasting JSON into their config file (`coal init` prints it for you).
 - Homebrew is not offered yet. Windows has no build.
-- There is no tagged release yet, so the install command fails with an error about the latest release until the first one is published. Until then, build from source (below).
 
 ## Quickstart: your first recorded manifest
 
@@ -115,7 +114,7 @@ coal init
 
 ## Status
 
-Pre-alpha, and being built in the open. The release and installer above are in the repo and tested in CI, and there is no tagged release yet. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23, #24 and #25 are fixed, and a tenth, #31, was found on 2026-11-08 after that run and is also fixed. Those three Phase 1 gate bugs, #21, #27 and #28, are now fixed, and no Go test package fails on macOS any more. #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`, and a release ships that page. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
+Pre-alpha, and being built in the open. The first release, v0.1.0, is published, and the installer above installs it. `main` holds the spec, the decisions behind it, the task list (`docs/05-MVP-TASKS.md`) and the Phase 1 implementation in Go. The code began as Dave Nicoll's proof of concept on the `poc/go` branch; ADR-018 adopted it as the implementation, and it has been on `main` since 2026-11-07. It runs the demo from a recorded Claude Code session: capture through the hooks, find over MCP and from the CLI, the resume line at session start, and `coal resume`. It was run once against a live Claude Code session on macOS on 2026-11-07: the hooks captured a manifest, the model recorded state over MCP, a plain new session offered to continue, and `coal resume` resumed. That run found nine bugs, #20 to #28. #20, #22, #23, #24 and #25 are fixed, and a tenth, #31, was found on 2026-11-08 after that run and is also fixed. Those three Phase 1 gate bugs, #21, #27 and #28, are now fixed, and no Go test package fails on macOS any more. #26, the unpublished web UI framework, is still open but is not a Phase 1 gate item (ADR-020). The web UI depends on a package that is not published, so `make web` works only with the sibling checkout; without it the binary still builds and serves a placeholder page at `/`, and a release ships that page. [`docs/02-SPEC.md`](docs/02-SPEC.md) is the spec, [`docs/06-DECISIONS.md`](docs/06-DECISIONS.md) holds the decisions, and [`docs/poc/STATUS.md`](docs/poc/STATUS.md) is the build log. If you want to follow along or help, read the spec, look through the code, and open an issue where something is wrong or unclear. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 ## Build from source
 
