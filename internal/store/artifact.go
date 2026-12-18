@@ -549,15 +549,6 @@ func guessMIME(ext string, body []byte) string {
 	return "application/octet-stream"
 }
 
-// storeBody writes artifacts/<hex> unless it is already there.
-func (s *Store) storeBody(hexHash string, body []byte) error {
-	p := filepath.Join(s.dir, "artifacts", hexHash)
-	if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return writeAtomic(p, body)
-}
-
 var hexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ArtifactPath returns the body path for "sha256:<hex>" or "<hex>", or "" if invalid.
@@ -567,12 +558,4 @@ func (s *Store) ArtifactPath(hash string) string {
 		return ""
 	}
 	return filepath.Join(s.dir, "artifacts", h)
-}
-
-// ReadArtifact returns a stored body.
-func (s *Store) ReadArtifact(hash string) ([]byte, error) {
-	if p := s.ArtifactPath(hash); p != "" {
-		return os.ReadFile(p)
-	}
-	return nil, fmt.Errorf("%q is not a sha256 artifact hash", hash)
 }
