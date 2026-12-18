@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/calebtonn/coal/internal/capture"
+	"github.com/calebtonn/coal/internal/logfile"
 	"github.com/calebtonn/coal/internal/manifest"
 )
 
@@ -80,25 +81,33 @@ func Drain(dataDir string, apply func(*capture.Event) error, wait bool) (n int, 
 	if !wait {
 		how |= syscall.LOCK_NB
 	}
-	n, _, err = drain(dataDir, apply, func(f *os.File) error { return flock(f, how) })
+	n, _, err = drain(dataDir, apply, func(f *os.File) error { return flock(f, how) }, time.Time{})
 	return n, err
 }
 
 // DrainUntil is Drain that waits for the lock only until deadline. busy
 // reports that the lock never came free, so nothing was folded.
 func DrainUntil(dataDir string, apply func(*capture.Event) error, deadline time.Time) (n int, busy bool, err error) {
+	return DrainWithin(dataDir, apply, deadline, time.Time{})
+}
+
+// DrainWithin is DrainUntil that also stops taking new events once stop
+// has passed, leaving the rest queued for the daemon or the next drain.
+// An event already being folded is never cut short. A zero stop means no
+// limit. Hooks use it so a long queue cannot hold up a session (#54).
+func DrainWithin(dataDir string, apply func(*capture.Event) error, lockDeadline, stop time.Time) (n int, busy bool, err error) {
 	return drain(dataDir, apply, func(f *os.File) error {
 		for {
 			err := flock(f, syscall.LOCK_EX|syscall.LOCK_NB)
-			if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+			if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(lockDeadline) {
 				return err
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-	})
+	}, stop)
 }
 
-func drain(dataDir string, apply func(*capture.Event) error, take func(*os.File) error) (n int, busy bool, err error) {
+func drain(dataDir string, apply func(*capture.Event) error, take func(*os.File) error, stop time.Time) (n int, busy bool, err error) {
 	dir := Dir(dataDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, false, err
@@ -121,7 +130,11 @@ func drain(dataDir string, apply func(*capture.Event) error, take func(*os.File)
 		if err != nil || len(names) == 0 {
 			return n, false, err
 		}
-		for _, name := range names {
+		for i, name := range names {
+			if !stop.IsZero() && time.Now().After(stop) {
+				logf(dataDir, "queue: time limit reached after %d events; %d left for the next drain", n, len(names)-i)
+				return n, false, nil
+			}
 			path := filepath.Join(dir, name)
 			if ferr := applyFile(path, apply); errors.Is(ferr, ErrUnavailable) {
 				logf(dataDir, "queue: stopping the drain at %s: %v", name, ferr)
@@ -194,16 +207,7 @@ func moveFailed(dir, name string) error {
 // logf appends one line to logs/coal.log under the data dir. Logging is
 // best effort and never fails a drain.
 func logf(dataDir, format string, args ...any) {
-	logs := filepath.Join(dataDir, "logs")
-	if os.MkdirAll(logs, 0o700) != nil {
-		return
-	}
-	f, err := os.OpenFile(filepath.Join(logs, "coal.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	fmt.Fprintf(f, "%s "+format+"\n", append([]any{time.Now().UTC().Format(time.RFC3339)}, args...)...)
+	logfile.Printf(dataDir, format, args...)
 }
 
 // RetryFailed moves every event in queue/failed/ back into the queue so

@@ -222,12 +222,19 @@ func TestAdapterRoundTrip(t *testing.T) {
 	if s.Model != "opus" || len(s.Hooks) != 5 || len(s.Hooks["Stop"]) != 2 || s.Hooks["Stop"][0].Hooks[0].Command != "notify-send done" {
 		t.Fatalf("settings:\n%s", b)
 	}
-	want := "COAL_HOME='" + filepath.Join(dir, "coal home") + "' " + shellQuote(bin) + " hook stop " + commandMarker
+	want := "COAL_HOME='" + filepath.Join(dir, "coal home") + "' " + shellQuote(bin) + " hook stop " + exitGuard + " " + commandMarker
 	if got := s.Hooks["Stop"][1].Hooks[0].Command; got != want {
 		t.Errorf("command = %q, want %q", got, want)
 	}
-	if s.Hooks["PostToolUse"][0].Matcher != "Write|Edit|MultiEdit|NotebookEdit" || s.Hooks["SessionEnd"][0].Hooks[0].Timeout != 5 {
+	if s.Hooks["PostToolUse"][0].Matcher != "Write|Edit|MultiEdit|NotebookEdit" {
 		t.Errorf("settings:\n%s", b)
+	}
+	// Every hook has a timeout (#54).
+	for event, want := range map[string]int{"SessionStart": 10, "UserPromptSubmit": 5, "PostToolUse": 5, "Stop": 5, "SessionEnd": 5} {
+		groups := s.Hooks[event]
+		if got := groups[len(groups)-1].Hooks[0].Timeout; got != want {
+			t.Errorf("%s timeout = %d, want %d", event, got, want)
+		}
 	}
 	if _, err := os.Stat(settings + ".bak"); err != nil {
 		t.Error(err)
@@ -468,5 +475,81 @@ func TestHookGitDirWarningGoesToLog(t *testing.T) {
 	}
 	if !strings.Contains(string(logb), "ignoring gitdir") || !strings.Contains(string(logb), "marker:") {
 		t.Errorf("hook log missing the warning:\n%s", logb)
+	}
+}
+
+// A hook whose fold hangs gives up inside its limit, exits 0 with no
+// output, leaves the event queued and counts a hook_error (#54).
+func TestHookGivesUpOnSlowFold(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	home, project := filepath.Join(base, "coal"), filepath.Join(base, "budget")
+	os.MkdirAll(filepath.Join(project, ".git"), 0o755)
+
+	release := make(chan struct{})
+	var running sync.WaitGroup
+	oldFold, oldLimits, oldFinished := foldEvent, hookLimits, hookFinished
+	foldEvent = func(*app.App, *capture.Event) error {
+		<-release
+		return queue.ErrUnavailable // stop the drain; nothing is written
+	}
+	hookFinished = running.Done
+	hookLimits = map[string]hookLimit{
+		"stop":          {run: 200 * time.Millisecond, fold: 100 * time.Millisecond},
+		"session-start": {run: 200 * time.Millisecond, fold: 100 * time.Millisecond},
+	}
+	defer func() {
+		close(release)
+		running.Wait() // let the abandoned hooks finish before the temp dir goes
+		foldEvent, hookLimits, hookFinished = oldFold, oldLimits, oldFinished
+	}()
+
+	running.Add(2)
+	for _, h := range []struct{ name, file string }{{"stop", "stop.json"}, {"session-start", "session-start.json"}} {
+		out, took := hook(t, home, project, h.name, h.file)
+		if out != "" || took > time.Second {
+			t.Errorf("%s: out %q, took %v", h.name, out, took)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(home, "queue", "*.json")); len(left) == 0 {
+		t.Error("the event that was not folded is gone from the queue")
+	}
+	log, _ := os.ReadFile(filepath.Join(home, "logs", "coal.log"))
+	if !strings.Contains(string(log), "hook stop: gave up after 200ms") {
+		t.Errorf("log:\n%s", log)
+	}
+	if sm, _ := metrics.Summarize(home, time.Time{}); sm.Counts[metrics.HookError] != 2 {
+		t.Errorf("hook_error: %+v", sm.Counts)
+	}
+}
+
+// A hook that cannot write the store logs the error and counts it, and
+// still exits 0 (#54).
+func TestHookFailureIsCounted(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	home, project := filepath.Join(base, "coal"), filepath.Join(base, "budget")
+	os.MkdirAll(filepath.Join(project, ".git"), 0o755)
+	hook(t, home, project, "session-start", "session-start.json")
+	q := filepath.Join(home, "queue")
+	if err := os.Chmod(q, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(q, 0o700)
+	if out, _ := hook(t, home, project, "stop", "stop.json"); out != "" {
+		t.Errorf("out %q", out)
+	}
+	log, _ := os.ReadFile(filepath.Join(home, "logs", "coal.log"))
+	if !strings.Contains(string(log), "hook stop: ") {
+		t.Errorf("log:\n%s", log)
+	}
+	if sm, _ := metrics.Summarize(home, time.Time{}); sm.Counts[metrics.HookError] != 1 {
+		t.Errorf("hook_error: %+v", sm.Counts)
+	}
+	if out := coal(t, home, "stats"); !strings.Contains(out, "hook_error") {
+		t.Errorf("stats:\n%s", out)
 	}
 }

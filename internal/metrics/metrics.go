@@ -25,10 +25,13 @@ const (
 	ManifestCreated = "manifest_created"
 	Rename          = "rename"
 	Purge           = "purge"
+	// HookError is a Claude Code hook that failed or gave up (#54). It
+	// carries a "hook" field naming the hook.
+	HookError = "hook_error"
 )
 
 // Events lists the known events in the order stats prints them.
-var Events = []string{Find, ResumeShown, ResumeActed, SessionAttached, ManifestCreated, Rename, Purge}
+var Events = []string{Find, ResumeShown, ResumeActed, SessionAttached, ManifestCreated, Rename, Purge, HookError}
 
 // Path returns the metrics file under the data directory home.
 func Path(home string) string { return filepath.Join(home, "logs", "metrics.jsonl") }
