@@ -3,12 +3,14 @@ package main
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"sort"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/calebtonn/coal/internal/metrics"
+	"github.com/calebtonn/coal/internal/queue"
 )
 
 func init() { register(statsCmd) }
@@ -36,6 +38,11 @@ func statsCmd() *cobra.Command {
 				return err
 			}
 			printStats(cmd.OutOrStdout(), s, days)
+			// Capture problems, so a week of use is not lost silently (#54).
+			failed, _ := filepath.Glob(filepath.Join(queue.Dir(home), "failed", "*.json"))
+			if n := s.Counts[metrics.HookError]; n > 0 || len(failed) > 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "\n  capture problems: %d hook errors in this window, %d events in queue/failed; see logs/coal.log\n", n, len(failed))
+			}
 			return nil
 		},
 	}
