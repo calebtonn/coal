@@ -59,13 +59,13 @@ func logCmd() *cobra.Command {
 			if _, err := os.Stat(filepath.Join(home, ".git")); err != nil {
 				return fmt.Errorf("history is off for %s: it has no .git directory", home)
 			}
-			gitArgs := store.GitArgs(home, "log", "--format=%h %ad %s", "--date=iso-strict-local")
+			gitArgs := store.GitArgs(home, "log", "--format=%h %ad %s", "--date=format-local:%Y-%m-%dT%H:%M:%SZ")
 			if patch {
 				gitArgs = append(gitArgs, "--patch", "--no-ext-diff", "--no-textconv")
 			}
 			gitArgs = append(gitArgs, "--", "manifests/"+id+".json")
 			c := exec.Command("git", gitArgs...)
-			c.Env = append(withoutTZ(store.GitEnv()), "TZ=UTC") // dates in UTC, like every other timestamp
+			c.Env = append(withoutTZ(store.GitEnv()), "TZ=UTC") // dates in UTC with a Z, like every other timestamp, on any git version
 			var out, errb bytes.Buffer
 			c.Stdout, c.Stderr = &out, &errb
 			if err := c.Run(); err != nil {
