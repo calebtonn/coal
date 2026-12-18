@@ -77,7 +77,7 @@ func checkCommand(cmd []string) error {
 		return fmt.Errorf("config.json summarizer: %s is not allowed; the command must be claude -p with at most --output-format text|json and --model <name>. "+
 			"To run another command, set %s=1 in the environment of coal serve or coal queue drain (not in config.json)", what, EnvAllowCustom)
 	}
-	if cmd[0] != "claude" {
+	if cmd[0] != "claude" { // a bare name, found on the PATH of the process that runs jobs
 		return refuse(fmt.Sprintf("the program %q", cmd[0]))
 	}
 	print := false
@@ -125,13 +125,42 @@ func checkConfigFile(path string) error {
 	return nil
 }
 
+// lockdownArgs follow the fixed claude form: no built-in tools and no MCP
+// servers from the user's settings, so a prompt injection inside the
+// transcript cannot make the summarizer read files or reach the network
+// beyond its own model call (#56).
+var lockdownArgs = []string{"--tools", "", "--strict-mcp-config"}
+
+// Prepare checks a loaded config before RunJobs runs it (#56): the
+// command must be the fixed claude form unless EnvAllowCustom is set in
+// this process's environment, and config.json must be a regular file of
+// the user's that group and others cannot write. For the fixed form it
+// resolves claude on PATH once, so the program logged is the program run,
+// and adds lockdownArgs. It returns the program path.
+func (c *Config) Prepare(home string) (string, error) {
+	if err := checkConfigFile(filepath.Join(home, "config.json")); err != nil {
+		return "", err
+	}
+	if err := checkCommand(c.Command); err != nil {
+		return "", err
+	}
+	if c.Command[0] != "claude" {
+		return c.Command[0], nil // a custom command the user allowed
+	}
+	prog, err := exec.LookPath("claude")
+	if err != nil {
+		return "", fmt.Errorf("summarizer: %w", err)
+	}
+	c.Command = append(append([]string{prog}, c.Command[1:]...), lockdownArgs...)
+	return prog, nil
+}
+
 // LoadConfig reads config.summarizer from home/config.json. It returns
-// nil when the file or the key is missing, null or false. A summarizer
-// whose command is not the fixed claude form, or a config.json others
-// can write, is an error (#56).
+// nil when the file or the key is missing, null or false. It only parses:
+// the fold calls it to decide whether to queue a job. RunJobs calls
+// Prepare before anything runs (#56).
 func LoadConfig(home string) (*Config, error) {
-	path := filepath.Join(home, "config.json")
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(filepath.Join(home, "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
@@ -153,12 +182,6 @@ func LoadConfig(home string) (*Config, error) {
 	}
 	if len(c.Command) == 0 || c.Command[0] == "" {
 		return nil, errors.New("config.json summarizer: command must name a program")
-	}
-	if err := checkCommand(c.Command); err != nil {
-		return nil, err
-	}
-	if err := checkConfigFile(path); err != nil {
-		return nil, err
 	}
 	if c.TimeoutSeconds <= 0 {
 		c.TimeoutSeconds = DefaultTimeoutSeconds

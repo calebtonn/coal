@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -64,13 +63,6 @@ func RunJobs(ctx context.Context, a *app.App) (Result, error) {
 		return r, err
 	}
 	cfg.WorkRoot = filepath.Join(home, "tmp")
-	logProgram.Do(func() {
-		prog, err := exec.LookPath(cfg.Command[0])
-		if err != nil {
-			prog = cfg.Command[0] + " (" + err.Error() + ")"
-		}
-		a.Store.Log("summarizer: this process runs %s for summarize jobs", prog)
-	})
 	dir := Dir(home)
 	ents, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -97,6 +89,15 @@ func RunJobs(ctx context.Context, a *app.App) (Result, error) {
 		return r, nil
 	}
 	defer syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+	// Checked here, not when the job was queued: only the process that
+	// runs the program decides whether it may (#56). A refused config
+	// leaves every job queued.
+	prog, err := cfg.Prepare(home)
+	if err != nil {
+		a.Store.Log("summarizer: %v", err)
+		return r, err
+	}
+	logProgram.Do(func() { a.Store.Log("summarizer: this process runs %s for summarize jobs", prog) })
 	sort.Strings(names)
 	for _, n := range names {
 		if ctx.Err() != nil {

