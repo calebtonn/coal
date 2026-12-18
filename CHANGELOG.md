@@ -4,6 +4,8 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
+- #77: when COAL cannot open its search index, the error now says what to do for your case: wait if another process is using it, free disk space if the disk is full, or fix the file's permissions. Before, every case said to run `coal reindex`, which itself needs the index and failed the same way. For anything else it now says to move the index files out of the data folder by hand; the next command rebuilds the index from your manifests, and nothing is lost. Two COAL processes can also no longer both try to set a broken or old index aside at the same moment.
+
 ## v0.1.0 - 2026-12-18
 
 - `coal init` and the README now say where the MCP config files are for Claude Desktop and Cursor, and how to add COAL to Claude Code with `claude mcp add`. The README status no longer lists fixed bugs as open.
