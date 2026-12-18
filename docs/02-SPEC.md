@@ -62,7 +62,7 @@ A file or URI produced during a session. Registered artifacts are copied into co
   queue/failed/                events that would not parse or apply; kept until you run coal queue prune --failed, which moves old ones to trash/
   queue/summarize/             summarize jobs, with its own failed/
   tmp/                         copies made by coal open (removed after 24 hours, at coal open and coal serve start), summarizer work dirs
-  trash/                       removed manifests and pruned failed events, never deleted
+  trash/                       removed manifests, pruned failed events and changed artifact bodies (artifact-<hex>.<time>.mismatch), never deleted
   logs/                        daemon.log, mcp.log, coal.log (hook and store errors, rotates at 5 MB to coal.log.1), metrics.jsonl
   .git/                        history of manifests/ (ADR-014); .gitignore keeps the rest out
   .git.lock, .index.lock, .config.lock, .history-pending
@@ -80,7 +80,7 @@ Secrets in text. A credential a person or model types into a prompt, a message, 
   - `GET /api/manifests/:id` full manifest; `:id` is the id or a unique prefix of 8 or more characters
   - `PATCH /api/manifests/:id` partial update. `If-Match: "<rev>"` makes it compare-and-swap: a stale rev gets 412 with the current manifest as the body and nothing is written. A patch that changes state stamps `ext["io.coalmine.state"]` with `recordedBy: "coal-web"`.
   - `POST /api/manifests/:id/artifacts` register an artifact. JSON body: `{path}` (absolute path to a regular file inside a folder where COAL is in use, meaning one with its own verified `.coal` marker; anything else is refused, see `docs/04-INTENT-MANIFEST.md`) or `{content, title[, type, mime]}`.
-  - `GET /api/artifacts/:hex` serve the body with its stored MIME type and `Content-Security-Policy: sandbox`; `:hex` is the sha256 as 64 lowercase hex characters
+  - `GET /api/artifacts/:hex` serve the body with its stored MIME type and `Content-Security-Policy: sandbox`; `:hex` is the sha256 as 64 lowercase hex characters. The body is hashed before it is served; a body that no longer matches its hash is refused with 409 and is never served (#57)
   - `POST /api/reindex` returns `{indexed, skipped}`
   - `GET /api/schema` the embedded Intent Manifest schema
 - F2.3 Serves the web UI from `/`.
@@ -104,6 +104,7 @@ One binary. `--home <dir>` on any command overrides `COAL_HOME` and `~/.coal`. I
 - `coal reindex` rebuilds `index.db` from `manifests/`
 - `coal validate <file>...` checks manifest files against the schema
 - `coal log <id> [--patch]` shows a manifest's change history (ADR-014). Its output is redacted for display, so a secret in a commit from before redaction existed shows as `[redacted: <rule>]`; the history itself is not rewritten
+- `coal verify` hashes every artifact body a manifest refers to and lists bodies that changed after COAL stored them, bodies that are missing or unreadable, and bodies no manifest refers to; it exits 1 when a body is changed, missing or unreadable, and changes nothing. A symlink, FIFO or other special file in `artifacts/` counts as changed and is never followed. `coal_read_artifact`, `coal open` and the daemon also check the hash on every read and refuse a changed body (`coal_read_artifact` can still return a `file://` path for a binary body; a program reading that path later reads it unchecked). Registering the original file again moves the changed body to `trash/` and stores the original (#57)
 - `coal stats [--days n]` counts local usage events from `logs/metrics.jsonl`; nothing leaves the machine. It counts `hook_error`, a hook that failed or gave up, and says how many events wait in `queue/failed/`, so capture that stops working shows up (#54)
 - `coal mcp` runs the MCP server on stdio (used by tool configs)
 - `coal hook <session-start|user-prompt-submit|post-tool-use|stop|session-end>` is what the installed Claude Code hooks run: it reads the hook JSON on stdin, queues the event, and never fails the session

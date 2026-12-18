@@ -62,6 +62,21 @@ func TestOpen(t *testing.T) {
 		t.Errorf("artifact 2 opened %q, want %s", got, want)
 	}
 
+	// A changed body is refused, and coal verify reports it (#57).
+	bodyPath := filepath.Join(home, "artifacts", hexOf(0))
+	os.WriteFile(bodyPath, []byte("<script>evil()</script>"), 0o600)
+	ran = nil
+	if out, err := runCoal(home, "", "open", id); err == nil || ran != nil || !strings.Contains(out, "SHA-256") {
+		t.Errorf("open of a changed body: err=%v ran=%q out=%s", err, ran, out)
+	}
+	if out, err := runCoal(home, "", "verify"); err == nil || !strings.Contains(out, "changed  "+hexOf(0)) || !strings.Contains(out, "checked 2 bodies: 1 changed") {
+		t.Errorf("verify: err=%v\n%s", err, out)
+	}
+	os.WriteFile(bodyPath, []byte("<h1>Budget</h1>"), 0o600)
+	if out := coal(t, home, "verify"); !strings.Contains(out, "checked 2 bodies: 0 changed, 0 missing, 0 unreadable") {
+		t.Errorf("clean verify:\n%s", out)
+	}
+
 	for args, want := range map[string]string{"3": "has no stored body", "4": "takes 1 to 3", "0": "takes 1 to 3"} {
 		ran = nil
 		root := rootCmd()
@@ -118,7 +133,7 @@ func TestViewCopyName(t *testing.T) {
 		{"a.go", "text/x-go", "01234567-a.go"},
 		{"a.rs", "text/x-rust", "01234567-a.rs"},
 	} {
-		got, err := viewCopy(home, body, c.title, c.mime)
+		got, err := viewCopy(home, filepath.Base(body), []byte("x"), c.title, c.mime)
 		if err != nil || got != filepath.Join(home, "tmp", c.want) {
 			t.Errorf("viewCopy(%q, %q) = %q, %v; want %s", c.title, c.mime, got, err, c.want)
 		}
@@ -128,7 +143,7 @@ func TestViewCopyName(t *testing.T) {
 		"h.py", "i.rb", "j.php", "k.lua", "l.pl", "m.pyw", "n.applescript"} {
 		for _, mt := range []string{"application/x-desktop", "application/x-sh", "text/x-sh", "application/x-msdownload", "application/java-archive", "text/javascript", "text/plain",
 			"text/x-python", "text/x-ruby", "text/x-php", "text/x-lua", "text/x-shellscript"} {
-			got, err := viewCopy(home, body, title, mt)
+			got, err := viewCopy(home, filepath.Base(body), []byte("x"), title, mt)
 			if err != nil || runnable[strings.ToLower(filepath.Ext(got))] {
 				t.Errorf("viewCopy(%q, %q) = %q, %v", title, mt, got, err)
 			}

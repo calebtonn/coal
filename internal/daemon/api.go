@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -492,7 +491,12 @@ func (s *server) artifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "artifact hash must be 64 lowercase hex characters")
 		return
 	}
-	f, err := os.Open(s.app.Store.ArtifactPath(hex))
+	f, err := s.app.Store.OpenArtifact(hex)
+	if errors.Is(err, store.ErrHashMismatch) {
+		// Never serve changed bytes under a hash marked immutable (#57).
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	mime, skipped := s.mimes.lookup(s.app, "sha256:"+hex, err == nil)
 	if err != nil {
 		if skipped != "" {

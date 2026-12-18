@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -226,12 +225,13 @@ func (s *server) readArtifact(_ context.Context, _ *mcp.CallToolRequest, in Read
 	if path == "" {
 		return fail(fmt.Errorf("artifact %d has an invalid hash %q", idx, v.Hash))
 	}
+	// Check the body against its hash before returning it or its path (#57).
+	body, err := s.app.Store.ReadArtifact(v.Hash)
+	if err != nil {
+		return fail(fmt.Errorf("reading stored body: %w", err))
+	}
 	textual := isTextMIME(a.MIME)
 	if textual || out.Size <= maxSniffBytes {
-		body, err := os.ReadFile(path)
-		if err != nil {
-			return fail(fmt.Errorf("reading stored body: %w", err))
-		}
 		// A NUL byte in the first 8 KiB means binary whatever the MIME says:
 		// a video named .ts is recorded as text/typescript (#22).
 		if bytes.IndexByte(body[:min(len(body), 8192)], 0) < 0 && (textual || utf8.Valid(body)) {
