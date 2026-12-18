@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -61,19 +62,7 @@ func Open(home string, opts ...store.Option) (*App, error) {
 		}
 		ix, err = index.Open(path)
 	} else if err != nil && index.IsCorrupt(err) {
-		// The file and its sidecars may hold old text: zero them, then set
-		// them aside (SetAside zeroes again; a symlink or hard link is never
-		// written through).
-		scrubFiles(s, path, true)
-		moved, unzeroed, merr := index.SetAsideReport(path)
-		if merr != nil {
-			return nil, errors.Join(err, merr)
-		}
-		s.Log("index: %v; moved %v aside and starting a fresh index", err, moved)
-		if len(unzeroed) > 0 {
-			s.Log("index: %v could not be zeroed (a link to another file) and may still hold old text", unzeroed)
-		}
-		ix, err = index.Open(path)
+		ix, err = setAsideCorrupt(s, path, err)
 	}
 	if err != nil {
 		return nil, indexOpenError(path, err)
@@ -86,13 +75,81 @@ func Open(home string, opts ...store.Option) (*App, error) {
 	return a, nil
 }
 
-// indexOpenError turns an index error into a message the user can act on.
-func indexOpenError(path string, err error) error {
-	var se *sqlite.Error
-	if errors.As(err, &se) && (se.Code()&0xff == 5 || se.Code()&0xff == 6) {
-		return fmt.Errorf("the search index %s is in use by another process; try again in a moment: %w", path, err)
+// setAsideCorrupt replaces a corrupt index under the exclusive index lock
+// (#77). It opens the index again first: another process may have
+// replaced it while this one waited for the lock. The file and its
+// sidecars may hold old text, so they are zeroed, then set aside
+// (SetAside zeroes again; a symlink or hard link is never written
+// through).
+func setAsideCorrupt(s *store.Store, path string, cause error) (*index.Index, error) {
+	unlock, err := (&App{Store: s}).indexLock(true)
+	if err != nil {
+		return nil, err
 	}
-	return fmt.Errorf("the search index %s could not be checked or opened. Move %s and its -wal, -shm and -journal files aside, then run `coal reindex`. The index is rebuilt from manifests/ and nothing is lost: %w", path, filepath.Base(path), err)
+	defer unlock()
+	ix, err := index.Open(path)
+	if err == nil || !index.IsCorrupt(err) {
+		return ix, err
+	}
+	scrubFiles(s, path, true)
+	moved, unzeroed, merr := index.SetAsideReport(path)
+	if merr != nil {
+		return nil, errors.Join(cause, merr)
+	}
+	s.Log("index: %v; moved %v aside and starting a fresh index", cause, moved)
+	if len(unzeroed) > 0 {
+		s.Log("index: %v could not be zeroed (a link to another file) and may still hold old text", unzeroed)
+	}
+	return index.Open(path)
+}
+
+// SQLite primary result codes that indexOpenError tells apart.
+const (
+	sqlitePerm     = 3
+	sqliteBusy     = 5
+	sqliteLocked   = 6
+	sqliteReadOnly = 8
+	sqliteFull     = 13
+	sqliteCantOpen = 14
+
+	sqliteReadOnlyRollback = 776
+)
+
+// indexOpenError turns an index error into a message the user can act on
+// (#77). coal reindex opens the index too, so it cannot help when the
+// index will not open; the generic message says to move the files by
+// hand, after which any coal command builds a fresh index.
+func indexOpenError(path string, err error) error {
+	code, full := -1, -1
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		code, full = se.Code()&0xff, se.Code()
+	}
+	dir := filepath.Dir(path)
+	switch {
+	case code == sqliteBusy || code == sqliteLocked:
+		return fmt.Errorf("the search index %s is in use by another process; try again in a moment: %w", path, err)
+	case code == sqliteFull || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT):
+		return fmt.Errorf("the disk that holds %s is full. Free some space and run coal again; nothing was lost: %w", path, err)
+	// 776, READONLY_ROLLBACK: a leftover journal COAL will not roll back
+	// because it is a link; that is the generic case below.
+	case code == sqliteReadOnly && full != sqliteReadOnlyRollback || errors.Is(err, syscall.EROFS):
+		return fmt.Errorf("the search index %s cannot be written: the file or the disk is read-only. Make %s writable by you (mode 0600, folder %s mode 0700) and run coal again: %w", path, filepath.Base(path), dir, err)
+	case code == sqlitePerm || errors.Is(err, fs.ErrPermission) || code == sqliteCantOpen && noAccess(path, dir):
+		return fmt.Errorf("permission denied on the search index %s. It and its folder %s must belong to you (file mode 0600, folder 0700); fix that and run coal again: %w", path, dir, err)
+	}
+	return fmt.Errorf("the search index %s could not be checked or opened. Move %s and its -wal, -shm and -journal files out of %s by hand (into trash/ is fine), then run `coal reindex` or any other coal command: it builds a new index from manifests/, and nothing is lost: %w", path, filepath.Base(path), dir, err)
+}
+
+// noAccess reports whether the current user cannot read and write the
+// index file, when it exists, or create files in its folder. SQLite's
+// "unable to open" error does not say which.
+func noAccess(path, dir string) bool {
+	const rOK, wOK = 4, 2
+	if _, err := os.Lstat(path); err == nil && syscall.Access(path, rOK|wOK) != nil {
+		return true
+	}
+	return syscall.Access(dir, wOK) != nil
 }
 
 // setAsideOld zeroes and sets aside an index that is confirmed to be at
@@ -100,6 +157,13 @@ func indexOpenError(path string, err error) error {
 // error (busy, locked, permission) touches nothing and returns nil: the
 // caller's next index.Open reports the problem.
 func setAsideOld(s *store.Store, path string, cause error) error {
+	// Under the exclusive index lock, so two processes never set the same
+	// file aside at once (#77). The check below repeats under the lock.
+	unlock, err := (&App{Store: s}).indexLock(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	need, nerr := index.NeedsUpgrade(path)
 	if nerr != nil {
 		s.Log("index: not touching %s: %v", path, nerr)
