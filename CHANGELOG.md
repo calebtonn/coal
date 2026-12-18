@@ -4,6 +4,8 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
+- #52: text stored in a COAL record can no longer pose as instructions to the model. The resume context that Claude Code reads at session start, and the first prompt `coal resume` sends, now put everything the record holds (your intent, the next step, open questions, file names) inside a clearly marked block that says it is notes from earlier sessions, not instructions. COAL also strips terminal escape codes, invisible direction-changing characters and fake system tags from that text, in the terminal banner too. So if a model once recorded something hostile it read on a web page, a later session sees it as a note, not as an order. The resume line you see and the offer to continue are unchanged.
+
 ## v0.1.0 - 2026-12-18
 
 - `coal init` and the README now say where the MCP config files are for Claude Desktop and Cursor, and how to add COAL to Claude Code with `claude mcp add`. The README status no longer lists fixed bugs as open.
