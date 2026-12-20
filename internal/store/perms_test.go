@@ -115,7 +115,9 @@ func TestOpenTightensExistingGit(t *testing.T) {
 	// Git's detached auto maintenance can add and remove files in .git
 	// while the walks below run (#103), so turn it off for this repo.
 	for _, kv := range [][2]string{{"maintenance.auto", "false"}, {"gc.auto", "0"}} {
-		must(t, exec.Command("git", "-C", root, "config", kv[0], kv[1]).Run())
+		cmd := exec.Command("git", GitArgs(root, "config", kv[0], kv[1])...)
+		cmd.Env = GitEnv() // so a GIT_DIR in the environment cannot redirect it
+		must(t, cmd.Run())
 	}
 	m := manifest.New("Budget", manifest.SourceUser, manifest.Provenance{Tool: "coal-cli"})
 	must(t, s.Create(m, Op{Tool: "test", Action: "create"}))
