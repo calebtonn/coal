@@ -4,7 +4,7 @@ All notable changes to COAL are recorded here. Versions are the `v*` tags that t
 
 ## Unreleased
 
-Nothing yet.
+- Bare `coal` and `coal init` show the COAL logo in ASCII art, with the version and a tip, when you run them in a terminal. Piped output, hooks and the MCP server never see it. Set `NO_COLOR` for no colour or `COAL_NO_BANNER=1` to turn it off.
 
 ## v0.1.1 - 2026-12-18
 

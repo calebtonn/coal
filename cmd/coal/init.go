@@ -26,6 +26,7 @@ func initCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			showBanner(out)
 			fmt.Fprintln(out, dir)
 			bin, err := hookBinary()
 			if err != nil {
