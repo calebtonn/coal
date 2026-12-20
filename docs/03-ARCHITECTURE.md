@@ -74,6 +74,8 @@ flowchart TD
     daemon --> app
     mcpserver --> app
     mcpserver --> metrics
+    mcpserver --> fold
+    mcpserver --> queue
     fold --> app
     fold --> capture
     fold --> marker
@@ -127,7 +129,7 @@ sequenceDiagram
     U->>CC: ends session
     CC->>H: SessionEnd (the adapter installs every hook with a timeout, 5 s here, and this hook only queues an event)
     H->>Q: queue/<eventId>.json only, exit
-    Q->>S: later (daemon tick, next SessionStart or coal queue drain): extract state.summary and nextStep unless the model recorded state
+    Q->>S: later (daemon tick, next SessionStart, coal queue drain, or coal mcp before a read): extract state.summary and nextStep unless the model recorded state
     Q->>S: queue a summarize job when config.summarizer is set
 ```
 
