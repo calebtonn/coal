@@ -91,6 +91,8 @@ Secrets in text. A credential a person or model types into a prompt, a message, 
 
 One binary. `--home <dir>` on any command overrides `COAL_HOME` and `~/.coal`. Ids may be given as a unique prefix of 8 or more characters.
 
+On a terminal, bare `coal` and `coal init` first print the COAL logo (the lump of coal with a diamond inside) with the version and a tip. It never appears when the output is piped or redirected, in hook output, in MCP responses or in the resume line. `NO_COLOR` keeps the shape without colour; `COAL_NO_BANNER=1` or `TERM=dumb` turns it off.
+
 - `coal init` creates the data directory and config if they do not exist, then prints the next steps: the `coal adapter install claude-code --settings` command and the MCP server JSON for the running binary
 - `coal serve [--port 4242]` runs the daemon and web UI in the foreground on `127.0.0.1`
 - `coal add --intent "..." [--goal "..."] [--status s] [--tag t]... [--artifact path]...` records a manifest in your own words (an artifact path may be anywhere except the COAL data dir and credential directories)

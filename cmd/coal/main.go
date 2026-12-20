@@ -28,6 +28,11 @@ func rootCmd() *cobra.Command {
 		Short:         "A local record of the work you make with AI tools",
 		SilenceUsage:  true,
 		SilenceErrors: false,
+		// Bare coal: the logo on a terminal, then the usual help.
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			showBanner(cmd.OutOrStdout())
+			return cmd.Help()
+		},
 	}
 	root.PersistentFlags().StringVar(&homeFlag, "home", "", "data directory (overrides COAL_HOME and ~/.coal)")
 	root.AddCommand(versionCmd(), initCmd(), validateCmd(), addCmd(), showCmd(), rmCmd(), findCmd(), reindexCmd(), openCmd())
