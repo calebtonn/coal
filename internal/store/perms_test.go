@@ -1,8 +1,10 @@
 package store
 
 import (
+	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -20,10 +22,16 @@ func withUmask022(t *testing.T) {
 func noLooseBits(t *testing.T, root string) {
 	t.Helper()
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // git removed it while the walk ran (#103)
+		}
 		if err != nil {
 			return err
 		}
 		fi, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -104,16 +112,29 @@ func TestOpenTightensExistingGit(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "coal")
 	s, err := Open(root)
 	must(t, err)
+	// Git's detached auto maintenance can add and remove files in .git
+	// while the walks below run (#103), so turn it off for this repo.
+	for _, kv := range [][2]string{{"maintenance.auto", "false"}, {"gc.auto", "0"}} {
+		must(t, exec.Command("git", "-C", root, "config", kv[0], kv[1]).Run())
+	}
 	m := manifest.New("Budget", manifest.SourceUser, manifest.Provenance{Tool: "coal-cli"})
 	must(t, s.Create(m, Op{Tool: "test", Action: "create"}))
 	must(t, filepath.WalkDir(filepath.Join(root, ".git"), func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil || d.Type()&fs.ModeSymlink != 0 {
 			return err
 		}
 		if d.IsDir() {
-			return os.Chmod(p, 0o755)
+			err = os.Chmod(p, 0o755)
+		} else {
+			err = os.Chmod(p, 0o644)
 		}
-		return os.Chmod(p, 0o644)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
 	}))
 	_, err = Open(root)
 	must(t, err)
